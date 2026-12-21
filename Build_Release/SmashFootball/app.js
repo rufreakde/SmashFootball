@@ -1836,10 +1836,15 @@ function buildCSV() {
   const homeWins = playedLeague.filter(m => m.l > m.r).length;
   const awayWins = playedLeague.filter(m => m.r > m.l).length;
   const allStats = table.map(s => ({ name: s.name, all: statLine(s.name, everyGame) }));
-  const leaders = (pick, better) => {
-    if (!allStats.some(x => x.all.p)) return '';
-    const best = allStats.filter(x => x.all.p).reduce((b, x) => (better(pick(x), b) ? pick(x) : b), pick(allStats.find(x => x.all.p)));
-    return `${allStats.filter(x => x.all.p && pick(x) === best).map(x => x.name).join(' & ')} (${typeof best === 'number' && !Number.isInteger(best) ? dec(best) : best})`;
+  // Who is best at one number. Players on the same value share the award.
+  const leaders = (pick, better, unit, { needsOne = true } = {}) => {
+    const ps = allStats.filter(x => x.all.p);
+    if (!ps.length) return 'Nobody yet';
+    const best = ps.map(pick).reduce((b, v) => (better(v, b) ? v : b));
+    if (needsOne && !best) return 'Nobody yet';
+    const names = ps.filter(x => pick(x) === best).map(x => x.name).join(' & ');
+    const [one, many] = unit;
+    return `${names} (${Number.isInteger(best) ? best : dec(best)} ${best === 1 ? one : many})`;
   };
   const biggest = everyGame.filter(played).reduce((b, m) => (!b || Math.abs(m.l - m.r) > Math.abs(b.l - b.r) ? m : b), null);
   const po = tournament.playoffs;
@@ -1860,11 +1865,17 @@ function buildCSV() {
   lines.push(csvRow(['League goals per match', dec(playedLeague.length ? goals / playedLeague.length : 0)]));
   lines.push(csvRow(['League home wins / draws / away wins', `${homeWins} / ${playedLeague.length - homeWins - awayWins} / ${awayWins}`]));
   lines.push(csvRow(['Games decided by golden goal (all games)', everyGame.filter(isGolden).length]));
-  lines.push(csvRow(['Most goals scored (all games)', leaders(x => x.all.gf, (a, b) => a > b)]));
-  lines.push(csvRow(['Fewest goals against per game (all games)', leaders(x => x.all.ga / x.all.p, (a, b) => a < b)]));
-  lines.push(csvRow(['Most clean sheets (all games)', leaders(x => x.all.cs, (a, b) => a > b)]));
   lines.push(csvRow(['Biggest win', biggest && biggest.l !== biggest.r
     ? `${winnerOf(biggest)} ${Math.max(biggest.l, biggest.r)}:${Math.min(biggest.l, biggest.r)} vs ${winnerOf(biggest) === biggest.left ? biggest.right : biggest.left}` : '']));
+  lines.push('');
+
+  // Awards count league and knockout games together.
+  lines.push(csvRow(['Awards (league and knockout games)', 'Winner', 'How it is counted']));
+  lines.push(csvRow(['Goalking', leaders(x => x.all.gf, (a, b) => a > b, ['goal', 'goals']), 'Most goals scored']));
+  lines.push(csvRow(['Gatekeeper', leaders(x => x.all.ga / x.all.p, (a, b) => a < b, ['goal against per game', 'goals against per game'], { needsOne: false }),
+    'Fewest goals let in per game played']));
+  lines.push(csvRow(['MostGoldenGoals', leaders(x => x.all.ggw, (a, b) => a > b, ['golden goal', 'golden goals']), 'Most games won by golden goal']));
+  lines.push(csvRow(['Most clean sheets', leaders(x => x.all.cs, (a, b) => a > b, ['game', 'games']), 'Most games with no goal let in']));
   lines.push('');
 
   // 2. Table: league numbers first, then the knockout and all games

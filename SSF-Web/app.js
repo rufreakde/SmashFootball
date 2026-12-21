@@ -1009,6 +1009,219 @@ function hideChampion() {
 }
 
 /* =========================================================
+   Match intro: split-screen versus slam before each match
+   ========================================================= */
+
+// Sound effects made with Web Audio (no files needed).
+const sfx = (() => {
+  let ctx = null, out = null, noise = null;
+  const drive = new Float32Array(1024).map((_, i) => {
+    const x = i * 2 / 1024 - 1;
+    return 7 * x / (1 + 6 * Math.abs(x));
+  });
+
+  function ac() {
+    if (!soundOn) return null;
+    if (!ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      ctx = new AC();
+      const comp = ctx.createDynamicsCompressor();
+      comp.threshold.value = -16;
+      comp.ratio.value = 5;
+      out = ctx.createGain();
+      out.gain.value = .85;
+      out.connect(comp);
+      comp.connect(ctx.destination);
+      noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
+      const d = noise.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    if (ctx.state === 'suspended') ctx.resume();
+    return ctx;
+  }
+  function envelope(g, t, attack, peak, decay) {
+    g.gain.setValueAtTime(.0001, t);
+    g.gain.exponentialRampToValueAtTime(peak, t + attack);
+    g.gain.exponentialRampToValueAtTime(.0001, t + attack + decay);
+  }
+  function noiseSource(c) {
+    const s = c.createBufferSource();
+    s.buffer = noise;
+    s.loop = true;
+    return s;
+  }
+
+  function whoosh(dur = .42, from = 250, to = 5000, vol = .6) {
+    const c = ac(); if (!c) return;
+    const t = c.currentTime;
+    const s = noiseSource(c), f = c.createBiquadFilter(), g = c.createGain();
+    f.type = 'bandpass';
+    f.Q.value = 1.3;
+    f.frequency.setValueAtTime(from, t);
+    f.frequency.exponentialRampToValueAtTime(to, t + dur);
+    envelope(g, t, dur * .55, vol, dur * .5);
+    s.connect(f).connect(g).connect(out);
+    s.start(t);
+    s.stop(t + dur * 1.2);
+  }
+  function impact(power = 1) {
+    const c = ac(); if (!c) return;
+    const t = c.currentTime;
+    const o = c.createOscillator(), shaper = c.createWaveShaper(), og = c.createGain();
+    o.type = 'sine';
+    o.frequency.setValueAtTime(170, t);
+    o.frequency.exponentialRampToValueAtTime(34, t + .75);
+    shaper.curve = drive;
+    envelope(og, t, .004, .95 * power, 1.1);
+    o.connect(shaper).connect(og).connect(out);
+    o.start(t);
+    o.stop(t + 1.3);
+    const s = noiseSource(c), f = c.createBiquadFilter(), g = c.createGain();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(4000, t);
+    f.frequency.exponentialRampToValueAtTime(160, t + .45);
+    envelope(g, t, .002, .7 * power, .5);
+    s.connect(f).connect(g).connect(out);
+    s.start(t);
+    s.stop(t + .7);
+  }
+  function riser(dur = .9, vol = .32) {
+    const c = ac(); if (!c) return;
+    const t = c.currentTime;
+    const s = noiseSource(c), f = c.createBiquadFilter(), g = c.createGain();
+    f.type = 'bandpass';
+    f.Q.value = 2;
+    f.frequency.setValueAtTime(200, t);
+    f.frequency.exponentialRampToValueAtTime(7000, t + dur);
+    g.gain.setValueAtTime(.0001, t);
+    g.gain.exponentialRampToValueAtTime(vol, t + dur);
+    g.gain.exponentialRampToValueAtTime(.0001, t + dur + .08);
+    s.connect(f).connect(g).connect(out);
+    s.start(t);
+    s.stop(t + dur + .1);
+    const o = c.createOscillator(), lp = c.createBiquadFilter(), og = c.createGain();
+    o.type = 'sawtooth';
+    o.frequency.setValueAtTime(60, t);
+    o.frequency.exponentialRampToValueAtTime(620, t + dur);
+    lp.type = 'lowpass';
+    lp.frequency.value = 1800;
+    og.gain.setValueAtTime(.0001, t);
+    og.gain.exponentialRampToValueAtTime(vol * .35, t + dur);
+    og.gain.exponentialRampToValueAtTime(.0001, t + dur + .06);
+    o.connect(lp).connect(og).connect(out);
+    o.start(t);
+    o.stop(t + dur + .1);
+  }
+  function shing() {
+    const c = ac(); if (!c) return;
+    const t = c.currentTime;
+    [1760, 2640, 3960, 5280].forEach((freq, i) => {
+      const o = c.createOscillator(), g = c.createGain();
+      o.type = 'sine';
+      o.frequency.value = freq;
+      envelope(g, t, .006, .14 / (i + 1), 1.1 - i * .2);
+      o.connect(g).connect(out);
+      o.start(t);
+      o.stop(t + 1.2);
+    });
+  }
+  return { whoosh, impact, riser, shing };
+})();
+
+const intro = (() => {
+  const root = $('intro');
+  const CANCEL = Symbol('cancel');
+  let token = 0;
+
+  function half(name, character, isSub, cls) {
+    const [c1, c2, c3] = info(character).c;
+    return `
+      <div class="vs-half ${cls}" style="--c1:${c1};--c2:${c2};--c3:${c3}">
+        <div class="vs-bg"></div>
+        <img class="vs-art" src="${img(character)}" alt="">
+        <div class="vs-name">
+          <span class="vs-player">${escapeHTML(name)}</span>
+          <span class="vs-as">as ${escapeHTML(info(character).label)}${isSub ? ' (sub)' : ''}</span>
+        </div>
+      </div>`;
+  }
+
+  function shake(el) {
+    if (reducedMotion) return;
+    el.animate([
+      { transform: 'translate(0, 0)' },
+      { transform: 'translate(-14px, 8px)' },
+      { transform: 'translate(14px, -7px)' },
+      { transform: 'translate(-8px, -6px)' },
+      { transform: 'translate(6px, 4px)' },
+      { transform: 'translate(0, 0)' },
+    ], { duration: 360, easing: 'linear' });
+  }
+
+  async function play() {
+    const m = tournament && getMatch(currentKey());
+    if (!m || !m.left) return;
+    const my = ++token;
+    const wait = ms => sleep(ms).then(() => { if (my !== token) throw CANCEL; });
+    const half2 = tournament.rests.length / 2;
+    const title = m.ko ? m.stage : `Round ${m.round}`;
+    const subtitle = m.ko ? 'Knockout' : (m.round <= half2 ? 'First leg' : 'Second leg, sides switched');
+
+    root.innerHTML = `
+      <div class="vs-wrap">
+        ${half(m.left, m.lc, false, 'vs-home')}${half(m.right, m.rc, m.rSub, 'vs-away')}
+        <div class="vs-seam"></div>
+        <div class="vs-slam"><span>VS</span></div>
+        <div class="vs-meta"><b>${escapeHTML(title)}</b><span>${escapeHTML(subtitle)}</span></div>
+        <div class="vs-flash"></div>
+        <div class="vs-hint">Tap anywhere to play</div>
+      </div>`;
+    root.classList.remove('leaving');
+    root.hidden = false;
+    document.body.classList.add('intro-open');
+    const w = root.querySelector('.vs-wrap');
+    // the seam runs from 60% at the top to 40% at the bottom
+    w.style.setProperty('--seam', `${Math.atan(.2 * innerWidth / innerHeight)}rad`);
+
+    try {
+      sfx.riser();
+      await wait(60);  w.classList.add('s1');
+      await wait(520); w.classList.add('s2'); sfx.whoosh(.42, 200, 5000);
+      await wait(330); voice(m.lc, .65);
+      await wait(260); w.classList.add('s3'); sfx.whoosh(.42, 300, 6000);
+      await wait(330); voice(m.rc, .65);
+      await wait(520); w.classList.add('s4');
+      sfx.impact(1.25);
+      sfx.shing();
+      shake(w);
+      const [x, y] = centerOf(w.querySelector('.vs-slam span'));
+      fx.burst(x, y, ['#ffffff', '#ffcf4a', info(m.lc).c[1], info(m.rc).c[1]], 110, 1.8);
+      await wait(650); w.classList.add('s5');
+    } catch (e) {
+      if (e !== CANCEL) throw e;
+    }
+  }
+
+  function close() {
+    if (root.hidden) return;
+    token++;
+    root.classList.add('leaving');
+    setTimeout(() => {
+      if (!root.classList.contains('leaving')) return;
+      root.hidden = true;
+      root.innerHTML = '';
+      root.classList.remove('leaving');
+      document.body.classList.remove('intro-open');
+      $('saveBtn').focus({ preventScroll: true });
+    }, 340);
+  }
+
+  root.addEventListener('click', close);
+  return { play, close, isOpen: () => !root.hidden };
+})();
+
+/* =========================================================
    Toast
    ========================================================= */
 let toastTimer = null;
@@ -1036,13 +1249,17 @@ $('soundBtn').onclick = () => {
 };
 document.querySelectorAll('.stepper button').forEach(b =>
   b.addEventListener('click', () => step(b.dataset.side, Number(b.dataset.d))));
+$('startBtn').onclick = intro.play;
 $('saveBtn').onclick = saveResult;
 $('clearBtn').onclick = clearResult;
 $('toastBtn').onclick = () => { hideToast(); $('league').scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth' }); };
 $('champOpen').onclick = showChampion;
 $('champClose').onclick = hideChampion;
 $('champAgain').onclick = () => celebrate(tPlayer(championName()).character);
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('champion').hidden) hideChampion(); });
+document.addEventListener('keydown', e => {
+  if (intro.isOpen() && ['Escape', 'Enter', ' '].includes(e.key)) { e.preventDefault(); intro.close(); return; }
+  if (e.key === 'Escape' && !$('champion').hidden) hideChampion();
+});
 
 // warm the image cache so the reel never shows empty frames
 CHARACTERS.forEach(c => { new Image().src = img(c); });

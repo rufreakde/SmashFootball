@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@600;700;800;900&family=Unbounded:wght@500;700;800;900&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="app.css?v=4">
 </head>
 <body>
   <div class="sky" aria-hidden="true">
@@ -42,10 +42,6 @@
       <div class="squad-head">
         <h2>Who plays tonight?</h2>
         <span class="squad-info" id="squadInfo"></span>
-        <button class="rules-btn" type="button" data-open-rules>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
-          <span><b>Tournament rules</b><small data-rules-summary></small></span>
-        </button>
       </div>
       <div class="pills" id="pills"></div>
       <form class="guest" id="guestForm" autocomplete="off">
@@ -59,107 +55,11 @@
       </button>
     </section>
 
-    <main class="deck" id="deck" aria-live="polite"></main>
-
-    <section class="league" id="league" hidden aria-label="League">
-      <div class="league-head">
-        <h2>League</h2>
-        <div class="progress">
-          <div class="progress-text"><span id="progressText"></span><b id="progressPct"></b></div>
-          <div class="bar"><i id="progressBar"></i></div>
-          <button class="champ-open" id="champOpen" hidden>Show the champion</button>
-        </div>
-        <button class="rules-btn" type="button" data-open-rules>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
-          <span><b>Rules</b><small data-rules-summary></small></span>
-        </button>
+    <section class="format" id="rules" aria-labelledby="rulesTitle">
+      <div class="format-head">
+        <h2 id="rulesTitle">Tournament format</h2>
+        <button type="button" class="ghost" id="rulesReset">Reset to defaults</button>
       </div>
-
-      <div class="spotlight" id="spotlight">
-        <div class="sp-side home" id="spHome">
-          <img class="sp-art" alt="">
-          <div class="sp-meta">
-            <span class="sp-role">Home</span>
-            <span class="sp-name"></span>
-            <span class="sp-char"></span>
-          </div>
-          <div class="stepper">
-            <button type="button" data-side="l" data-d="-1" aria-label="Home goal down">−</button>
-            <output data-out="l">0</output>
-            <button type="button" data-side="l" data-d="1" aria-label="Home goal up">+</button>
-          </div>
-        </div>
-        <div class="sp-mid">
-          <span class="sp-round" id="spRound"></span>
-          <span class="vs" aria-hidden="true">VS</span>
-          <button class="start" id="startBtn" type="button">Start match</button>
-          <button class="save" id="saveBtn" type="button">Save result</button>
-          <span class="sp-hint" id="spHint" role="alert"></span>
-          <button class="ghost" id="clearBtn" type="button" hidden>Clear result</button>
-        </div>
-        <div class="sp-side away" id="spAway">
-          <img class="sp-art" alt="">
-          <div class="sp-meta">
-            <span class="sp-role">Away</span>
-            <span class="sp-name"></span>
-            <span class="sp-char"></span>
-          </div>
-          <div class="stepper">
-            <button type="button" data-side="r" data-d="-1" aria-label="Away goal down">−</button>
-            <output data-out="r">0</output>
-            <button type="button" data-side="r" data-d="1" aria-label="Away goal up">+</button>
-          </div>
-        </div>
-      </div>
-
-      <div class="panel bracket-panel" id="bracketPanel">
-        <div class="bracket-head">
-          <h3>Knockout</h3>
-          <p class="bk-note" id="bkNote"></p>
-        </div>
-        <div class="bracket" id="bracket"></div>
-      </div>
-
-      <div class="league-grid">
-        <div class="panel">
-          <h3>Table</h3>
-          <div class="standings" id="standings"></div>
-        </div>
-        <div class="panel">
-          <h3>All matches</h3>
-          <div class="fixtures" id="fixtures"></div>
-        </div>
-      </div>
-    </section>
-  </div>
-
-  <div class="toast" id="toast" role="status">
-    <span id="toastText"></span>
-    <button type="button" id="toastBtn">Go to league</button>
-  </div>
-
-  <div class="champion" id="champion" hidden role="dialog" aria-modal="true" aria-labelledby="champTitle">
-    <div class="champ-box">
-      <div class="rays" aria-hidden="true"></div>
-      <h2 class="champ-title" id="champTitle">Champion</h2>
-      <div class="champ-card" id="champCard"></div>
-      <div class="champ-stats" id="champStats"></div>
-      <div class="champ-actions">
-        <button type="button" id="champClose">See the table</button>
-        <button type="button" class="alt" id="champAgain">Celebrate again</button>
-      </div>
-    </div>
-  </div>
-
-  <div class="rules" id="rules" hidden role="dialog" aria-modal="true" aria-labelledby="rulesTitle">
-    <div class="rules-box">
-      <div class="rules-top">
-        <h2 id="rulesTitle">Tournament rules</h2>
-        <button type="button" class="rules-x" id="rulesClose" aria-label="Close">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
-        </button>
-      </div>
-
       <div class="phases">
         <section class="phase p1" aria-labelledby="ph1">
           <header>
@@ -224,15 +124,104 @@
 
       <p class="rules-plan" id="rulesPlan" aria-live="polite"></p>
       <p class="rules-note" id="rulesNote"></p>
-      <div class="rules-actions">
-        <button type="button" class="ghost" id="rulesReset">Reset to defaults</button>
-        <button type="button" class="rules-done" id="rulesDone">Done</button>
+    </section>
+
+    <main class="deck" id="deck" aria-live="polite"></main>
+
+    <section class="league" id="league" hidden aria-label="League">
+      <div class="league-head">
+        <h2>League</h2>
+        <div class="progress">
+          <div class="progress-text"><span id="progressText"></span><b id="progressPct"></b></div>
+          <div class="bar"><i id="progressBar"></i></div>
+          <button class="champ-open" id="champOpen" hidden>Show the champion</button>
+        </div>
+        <button class="rules-btn" type="button" data-open-rules>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+          <span><b>Change rules</b><small data-rules-summary></small></span>
+        </button>
+      </div>
+
+      <div class="spotlight" id="spotlight">
+        <div class="sp-side home" id="spHome">
+          <img class="sp-art" alt="">
+          <div class="sp-meta">
+            <span class="sp-role">Home</span>
+            <span class="sp-name"></span>
+            <span class="sp-char"></span>
+          </div>
+          <span class="goals-label" aria-hidden="true">Goals</span>
+          <div class="stepper" role="group" aria-label="Home goals">
+            <button type="button" data-side="l" data-d="-1" aria-label="Home goal down">−</button>
+            <output data-out="l">0</output>
+            <button type="button" data-side="l" data-d="1" aria-label="Home goal up">+</button>
+          </div>
+        </div>
+        <div class="sp-mid">
+          <span class="sp-round" id="spRound"></span>
+          <span class="vs" aria-hidden="true">VS</span>
+          <button class="start" id="startBtn" type="button">Start match</button>
+          <button class="save" id="saveBtn" type="button">Save result</button>
+          <span class="sp-hint" id="spHint" role="alert"></span>
+          <button class="ghost" id="clearBtn" type="button" hidden>Clear result</button>
+        </div>
+        <div class="sp-side away" id="spAway">
+          <img class="sp-art" alt="">
+          <div class="sp-meta">
+            <span class="sp-role">Away</span>
+            <span class="sp-name"></span>
+            <span class="sp-char"></span>
+          </div>
+          <span class="goals-label" aria-hidden="true">Goals</span>
+          <div class="stepper" role="group" aria-label="Away goals">
+            <button type="button" data-side="r" data-d="-1" aria-label="Away goal down">−</button>
+            <output data-out="r">0</output>
+            <button type="button" data-side="r" data-d="1" aria-label="Away goal up">+</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel bracket-panel" id="bracketPanel">
+        <div class="bracket-head">
+          <h3>Knockout</h3>
+          <p class="bk-note" id="bkNote"></p>
+        </div>
+        <div class="bracket" id="bracket"></div>
+      </div>
+
+      <div class="league-grid">
+        <div class="panel">
+          <h3>Table</h3>
+          <div class="standings" id="standings"></div>
+        </div>
+        <div class="panel">
+          <h3>All matches</h3>
+          <div class="fixtures" id="fixtures"></div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <div class="toast" id="toast" role="status">
+    <span id="toastText"></span>
+    <button type="button" id="toastBtn">Go to league</button>
+  </div>
+
+  <div class="champion" id="champion" hidden role="dialog" aria-modal="true" aria-labelledby="champTitle">
+    <div class="champ-box">
+      <div class="rays" aria-hidden="true"></div>
+      <h2 class="champ-title" id="champTitle">Champion</h2>
+      <div class="champ-card" id="champCard"></div>
+      <div class="champ-stats" id="champStats"></div>
+      <div class="champ-actions">
+        <button type="button" id="champClose">See the table</button>
+        <button type="button" class="alt" id="champAgain">Celebrate again</button>
       </div>
     </div>
   </div>
 
   <div class="intro" id="intro" hidden role="dialog" aria-modal="true" aria-label="Match intro"></div>
 
-  <script src="app.js"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>

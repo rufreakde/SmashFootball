@@ -245,6 +245,7 @@ function renderSquadInfo() {
     $('drawSub').textContent = n ? `${n} ${n === 1 ? 'card' : 'cards'} ready` : 'Add players first';
   }
   $('drawBtn').disabled = n === 0;
+  renderRules();
   renderRulesSummary();
 }
 
@@ -1222,13 +1223,18 @@ function renderRules() {
   box.querySelectorAll('.ko-only').forEach(row => row.classList.toggle('off', !settings.ko));
   $('rulesPlan').textContent = describePlan(n);
   const notes = [];
-  if (tournament && tournament.legs !== settings.legs) notes.push('Games per pair changes with the next draw.');
+  if (tournament && tournament.legs !== settings.legs) notes.push('Games per pair changes with the next draw, because the league has results.');
   if (knockoutStarted()) notes.push('The knockout has started, so its rules change with the next draw.');
   $('rulesNote').textContent = notes.join(' ');
 }
 
 function applyRules() {
   saveSettings();
+  // No result yet: rebuild the schedule with the same players and characters.
+  if (tournament && tournament.legs !== settings.legs && !tournament.matches.some(played)) {
+    tournament = makeTournament(tournament.players, settings.legs);
+    selected = null;
+  }
   if (tournament) {
     syncPlayoffs();
     saveTournament();
@@ -1238,21 +1244,7 @@ function applyRules() {
   renderRules();
 }
 
-let rulesOpener = null;
-function openRules(opener) {
-  rulesOpener = opener;
-  renderRules();
-  $('rules').hidden = false;
-  document.body.classList.add('rules-open');
-  $('rules').querySelector('.seg button[aria-pressed="true"]').focus();
-}
-function closeRules() {
-  if ($('rules').hidden) return;
-  $('rules').hidden = true;
-  document.body.classList.remove('rules-open');
-  if (rulesOpener) rulesOpener.focus();
-}
-// Short summary on the buttons that open the rules.
+// Short summary on the league's "Change rules" button.
 function renderRulesSummary() {
   const size = koSizeFor(Math.max(players.length, 2)) || (settings.ko ? settings.koSize : 0);
   const text = `League ${settings.legs === 2 ? 'twice' : 'once'}, ${size ? `top ${size} knockout` : 'no knockout'}`;
@@ -1260,7 +1252,6 @@ function renderRulesSummary() {
 }
 
 $('rules').addEventListener('click', e => {
-  if (e.target === $('rules')) return closeRules();
   const segBtn = e.target.closest('.seg button');
   if (segBtn && !segBtn.disabled) {
     settings[segBtn.closest('.seg').dataset.key] = JSON.parse(segBtn.dataset.v);
@@ -1279,9 +1270,16 @@ $('rules').addEventListener('click', e => {
     sound('tick', .25);
   }
 });
-document.querySelectorAll('[data-open-rules]').forEach(b => { b.onclick = () => openRules(b); });
-$('rulesDone').onclick = closeRules;
-$('rulesClose').onclick = closeRules;
+// The league's "Change rules" button jumps up to the format section and makes it glow.
+document.querySelectorAll('[data-open-rules]').forEach(b => {
+  b.onclick = () => {
+    const box = $('rules');
+    box.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+    box.classList.remove('flash');
+    void box.offsetWidth;
+    box.classList.add('flash');
+  };
+});
 $('rulesReset').onclick = () => { settings = { ...DEFAULT_SETTINGS }; applyRules(); };
 
 /* =========================================================
@@ -1532,7 +1530,6 @@ $('champClose').onclick = hideChampion;
 $('champAgain').onclick = () => celebrate(tPlayer(championName()).character);
 document.addEventListener('keydown', e => {
   if (intro.isOpen() && ['Escape', 'Enter', ' '].includes(e.key)) { e.preventDefault(); intro.close(); return; }
-  if (e.key === 'Escape' && !$('rules').hidden) return closeRules();
   if (e.key === 'Escape' && !$('champion').hidden) hideChampion();
 });
 

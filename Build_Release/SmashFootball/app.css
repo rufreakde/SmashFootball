@@ -1721,8 +1721,211 @@ body.intro-open { overflow: hidden; }
   transform: translateX(-50%);
   pointer-events: none;
 }
-.s5 .vs-hint { opacity: 1; animation: vs-hint 1.6s ease-in-out infinite; }
-@keyframes vs-hint { 50% { opacity: .45; } }
+
+/* ---------------- match screen: live score ---------------- */
+.intro { cursor: default; }
+.vs-wrap[data-phase="intro"] { cursor: pointer; }
+.vs-wrap .vs-hint { transition: opacity .3s; }
+.vs-wrap[data-phase="intro"] .vs-hint { opacity: .75; transition: opacity .4s 1s; }
+
+/* after the slam the VS lifts up and makes room for the score */
+.vs-slam { transition: transform .7s var(--ease-spring), opacity .3s; }
+.s5 .vs-slam { transform: translateY(-23vh) scale(.42); }
+
+.vs-score {
+  position: absolute;
+  z-index: 8;
+  top: 46%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -50%) scale(.6);
+  transition: opacity .4s, transform .6s var(--ease-spring);
+}
+.vs-score.home { left: 33%; }
+.vs-score.away { left: 67%; }
+.s5 .vs-score { opacity: 1; pointer-events: auto; transform: translate(-50%, -50%); }
+.vs-score output {
+  min-width: 1.1em;
+  text-align: center;
+  font-family: var(--display);
+  font-weight: 900;
+  font-size: clamp(100px, 13vw, 220px);
+  line-height: .85;
+  letter-spacing: -.05em;
+  font-variant-numeric: tabular-nums;
+  color: #fff;
+  -webkit-text-stroke: 3px rgba(0, 0, 0, .45);
+  paint-order: stroke fill;
+  text-shadow: 0 10px 0 rgba(0, 0, 0, .28), 0 0 70px var(--c2);
+  transition: transform .5s var(--ease-spring), color .3s;
+}
+.vs-score output.bump { animation: bump .3s var(--ease-spring); }
+.vs-step {
+  display: flex;
+  gap: 14px;
+  padding: 8px;
+  border-radius: 999px;
+  background: rgba(5, 7, 26, .6);
+  border: 1px solid rgba(255, 255, 255, .18);
+  backdrop-filter: blur(8px);
+  transition: opacity .3s;
+}
+.vs-step button {
+  width: 64px;
+  height: 64px;
+  border: 0;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, .14);
+  color: #fff;
+  font-size: 34px;
+  font-weight: 800;
+  line-height: 1;
+  transition: background .15s, transform .1s;
+}
+.vs-step button[data-d="1"] { background: color-mix(in srgb, var(--c2) 75%, transparent); }
+.vs-step button:hover { background: rgba(255, 255, 255, .28); }
+.vs-step button:active { transform: scale(.9); }
+.vs-ggbtn { display: none; padding: 12px 22px; font-size: 26px; }
+.vs-wrap[data-phase="ask"] .vs-ggbtn { display: flex; animation: pop .45s var(--ease-spring), gg-glow 1.8s ease-in-out infinite; }
+
+.vs-bar {
+  position: absolute;
+  z-index: 9;
+  left: 50%;
+  bottom: 4vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, 24px);
+  transition: opacity .4s .15s, transform .5s .15s var(--ease-spring);
+}
+.s5 .vs-bar { opacity: 1; pointer-events: auto; transform: translate(-50%, 0); }
+.vs-save {
+  border: 0;
+  border-radius: 18px;
+  padding: 18px 38px;
+  font-family: var(--display);
+  font-size: 20px;
+  font-weight: 900;
+  white-space: nowrap;
+  color: #fff;
+  background: linear-gradient(115deg, var(--flare-1), var(--flare-2) 70%, var(--gold));
+  box-shadow: 0 16px 40px -8px rgba(255, 46, 110, .9);
+  animation: start-glow 2s ease-in-out infinite;
+  transition: transform .15s;
+}
+.vs-save:hover { transform: translateY(-2px) scale(1.03); }
+.vs-save.is-gg {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  color: #2a1800;
+  background: linear-gradient(115deg, #fff3c4, var(--gold) 45%, #ff9f1c);
+  box-shadow: 0 16px 40px -8px rgba(255, 190, 60, .95);
+  animation: gg-glow 1.8s ease-in-out infinite;
+}
+/* the same small ball as on the golden goal buttons */
+.vs-save.is-gg i, .gg-btn i {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background:
+    radial-gradient(circle at 50% 50%, #1b1b1b 0 22%, transparent 23%),
+    radial-gradient(circle at 50% 0, #1b1b1b 0 16%, transparent 17%),
+    radial-gradient(circle at 0 60%, #1b1b1b 0 16%, transparent 17%),
+    radial-gradient(circle at 100% 60%, #1b1b1b 0 16%, transparent 17%),
+    radial-gradient(circle at 30% 30%, #fff, #d9d9d9);
+  box-shadow: inset 0 0 0 1.5px #1b1b1b;
+}
+.vs-save:active { transform: scale(.97); }
+.vs-ask {
+  display: none;
+  max-width: 440px;
+  padding: 12px 20px;
+  border-radius: 16px;
+  background: rgba(20, 12, 0, .8);
+  border: 1px solid rgba(255, 207, 74, .5);
+  color: #ffe9b0;
+  font-size: 21px;
+  line-height: 1.2;
+  text-align: center;
+}
+.vs-ask b { color: var(--gold); }
+.vs-ask.nudge { animation: pop .45s var(--ease-spring); }
+.vs-wrap[data-phase="ask"] .vs-ask { display: block; }
+.vs-wrap[data-phase="ask"] .vs-save { display: none; }
+
+.vs-close {
+  position: absolute;
+  z-index: 21;
+  top: 20px;
+  right: 20px;
+  width: 50px;
+  height: 50px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, .25);
+  background: rgba(5, 7, 26, .55);
+  backdrop-filter: blur(8px);
+  color: #fff;
+  transition: background .2s, transform .2s;
+}
+.vs-close:hover { background: rgba(255, 255, 255, .2); transform: rotate(90deg); }
+.vs-close svg { width: 22px; height: 22px; }
+
+/* result: the loser fades, the winner's score glows */
+.vs-half { transition: transform .55s cubic-bezier(.2, .9, .2, 1.06), filter .5s; }
+.win-l .vs-away, .win-r .vs-home { filter: grayscale(.85) brightness(.45); }
+.win-l .vs-score.home output, .win-r .vs-score.away output {
+  color: var(--gold);
+  transform: scale(1.18);
+  text-shadow: 0 10px 0 rgba(0, 0, 0, .28), 0 0 80px rgba(255, 207, 74, .9);
+}
+.win-l .vs-score.away, .win-r .vs-score.home { opacity: .5; }
+.vs-wrap[data-phase="done"] .vs-step, .vs-wrap[data-phase="done"] .vs-bar { opacity: 0; pointer-events: none; }
+
+.vs-gg {
+  position: absolute;
+  inset: 0;
+  z-index: 15;
+  display: grid;
+  place-items: center;
+  opacity: 0;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 55% 38% at 50% 50%, rgba(30, 18, 0, .9) 0 45%, rgba(30, 18, 0, 0) 100%),
+    radial-gradient(ellipse at 50% 50%, rgba(255, 207, 74, .45), transparent 70%);
+}
+.vs-gg span {
+  font-family: var(--display);
+  font-weight: 900;
+  font-size: clamp(64px, 11vw, 190px);
+  letter-spacing: -.03em;
+  line-height: 1;
+  white-space: nowrap;
+  background: linear-gradient(180deg, #fff 15%, var(--gold) 55%, #ff9f1c 90%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-stroke: 3px rgba(60, 30, 0, .5);
+  paint-order: stroke fill;
+  filter: drop-shadow(0 14px 40px rgba(0, 0, 0, .7));
+}
+.golden .vs-gg { animation: gg-banner 2.1s ease-out both; }
+.golden .vs-gg span { animation: gg-slam 2.1s cubic-bezier(.2, 1.5, .4, 1) both; }
+
+/* on to the next match: both halves fly out */
+.out .vs-home { transform: translateX(-105%); transition: transform .45s cubic-bezier(.6, 0, .9, .4), filter .3s; }
+.out .vs-away { transform: translateX(105%); transition: transform .45s cubic-bezier(.6, 0, .9, .4), filter .3s; }
+.out .vs-slam, .out .vs-score, .out .vs-meta, .out .vs-seam { opacity: 0; transition: opacity .25s; }
 
 /* ---------------- responsive ---------------- */
 @media (max-width: 1080px) {
@@ -1768,6 +1971,32 @@ body.intro-open { overflow: hidden; }
   .vs-away .vs-art { top: auto; bottom: 0; }
   .vs-home .vs-name { bottom: auto; top: 30vh; }
   .vs-away .vs-name { bottom: 12vh; }
+  /* match screen on a phone: one score row per half */
+  .s5 .vs-slam { transform: scale(.45); }
+  .vs-score {
+    display: grid;
+    grid-template-columns: 58px auto 58px;
+    grid-template-areas: "minus out plus" "gg gg gg";
+    align-items: center;
+    justify-items: center;
+    gap: 8px 14px;
+  }
+  .vs-score.home, .vs-score.away { left: 50%; }
+  .vs-score.home { top: 21vh; }
+  .vs-score.away { top: 64vh; }
+  .vs-meta { top: 2.5vh; padding: 6px 14px; font-size: 18px; }
+  .vs-meta b { font-size: 15px; }
+  .vs-home .vs-name { top: 35vh; }
+  .vs-score output { grid-area: out; font-size: 92px; }
+  .vs-step { display: contents; }
+  .vs-step button { width: 58px; height: 58px; font-size: 30px; background: rgba(5, 7, 26, .65); border: 1px solid rgba(255, 255, 255, .2); }
+  .vs-step button[data-d="-1"] { grid-area: minus; }
+  .vs-step button[data-d="1"] { grid-area: plus; }
+  .vs-ggbtn { grid-area: gg; padding: 10px 18px; font-size: 22px; }
+  .vs-bar { bottom: 3vh; }
+  .vs-save { padding: 16px 28px; font-size: 18px; }
+  .vs-ask { font-size: 17px; max-width: 86vw; }
+  .vs-close { top: 14px; right: 14px; width: 44px; height: 44px; }
   .stepper output { min-width: 44px; font-size: 30px; }
   .stepper button { width: 38px; height: 38px; }
 }

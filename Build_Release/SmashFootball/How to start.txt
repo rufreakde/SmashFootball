@@ -1,4 +1,4 @@
-Smash Football 2.1
+Smash Football 2.2
 
 How to start
 1. Copy this whole folder to your computer (or start it from the USB stick).

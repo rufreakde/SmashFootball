@@ -899,13 +899,7 @@ function saveResult({ golden = false } = {}) {
     pick.classList.add('nudge');
     return;
   }
-  const leagueWasDone = leagueDone();
-  const champBefore = championName();
-  m.l = draft.l;
-  m.r = draft.r;
-  m.gg = noDraws(m) && !!draft.gg;
-  syncPlayoffs();
-  saveTournament();
+  const { newChampion } = commitResult(m, draft.l, draft.r, draft.gg);
 
   const sp = $('spotlight');
   if (golden) {
@@ -934,17 +928,36 @@ function saveResult({ golden = false } = {}) {
     sound('tick', .5);
   }
 
+  setTimeout(() => renderSpotlight({ swap: true }), reducedMotion ? 0 : golden ? 1500 : 380);
+  if (newChampion) setTimeout(showChampion, 1100);
+}
+
+// Store a result and refresh the overview. Used by the overview and the match screen.
+function commitResult(m, l, r, gg) {
+  const leagueWasDone = leagueDone();
+  const champBefore = championName();
+  m.l = l;
+  m.r = r;
+  m.gg = noDraws(m) && !!gg && l !== r;
+  syncPlayoffs();
+  saveTournament();
   selected = null;
   renderBracket(true);
   renderTable(true);
   renderFixtures(true);
   renderProgress();
-  setTimeout(() => renderSpotlight({ swap: true }), reducedMotion ? 0 : golden ? 1500 : 380);
-
   if (!leagueWasDone && leagueDone() && tournament.playoffs) {
     showToast(`League done. The top ${tournament.playoffs.size} play the knockout!`);
   }
-  if (!champBefore && championName()) setTimeout(showChampion, 1100);
+  return { newChampion: !champBefore && !!championName() };
+}
+
+// Put a score into the overview's score boxes (used when the match screen closes).
+function setDraft({ l, r, gg }) {
+  draft = { l, r, gg: !!gg };
+  document.querySelector('[data-out="l"]').textContent = l;
+  document.querySelector('[data-out="r"]').textContent = r;
+  updateSaveArea(getMatch(currentKey()));
 }
 
 function clearResult() {
@@ -1350,7 +1363,7 @@ document.querySelectorAll('[data-open-rules]').forEach(b => {
 $('rulesReset').onclick = () => { settings = { ...DEFAULT_SETTINGS }; applyRules(); };
 
 /* =========================================================
-   Match intro: split-screen versus slam before each match
+   Match screen: split-screen versus slam, then the live score
    ========================================================= */
 
 // Sound effects made with Web Audio (no files needed).
@@ -1470,10 +1483,18 @@ const sfx = (() => {
   return { whoosh, impact, riser, shing };
 })();
 
-const intro = (() => {
+// Full-screen match view: the versus intro, then the live score.
+// "Save & next match" stores the result and slams in the next match.
+const matchScreen = (() => {
   const root = $('intro');
   const CANCEL = Symbol('cancel');
   let token = 0;
+  let key = null;                       // the match on screen
+  let score = { l: 0, r: 0, gg: false };
+  let phase = 'closed';                 // intro → play → (ask) → done → next intro
+  let wrap = null;
+
+  const wait = my => ms => sleep(ms).then(() => { if (my !== token) throw CANCEL; });
 
   function half(name, character, isSub, cls) {
     const [c1, c2, c3] = info(character).c;
@@ -1485,6 +1506,18 @@ const intro = (() => {
           <span class="vs-player">${escapeHTML(name)}</span>
           <span class="vs-as">as ${escapeHTML(info(character).label)}${isSub ? ' (sub)' : ''}</span>
         </div>
+      </div>`;
+  }
+  function scoreBox(side, name, character) {
+    const [c1, c2] = info(character).c;
+    return `
+      <div class="vs-score ${side === 'l' ? 'home' : 'away'}" style="--c1:${c1};--c2:${c2}">
+        <output data-score="${side}" aria-label="${escapeHTML(name)} goals">${score[side]}</output>
+        <div class="vs-step">
+          <button type="button" data-side="${side}" data-d="-1" aria-label="${escapeHTML(name)}: one goal less">−</button>
+          <button type="button" data-side="${side}" data-d="1" aria-label="${escapeHTML(name)}: one goal more">+</button>
+        </div>
+        <button type="button" class="gg-btn vs-ggbtn" data-gg="${side}"><i aria-hidden="true"></i><span>Golden goal</span></button>
       </div>`;
   }
 
@@ -1499,12 +1532,26 @@ const intro = (() => {
       { transform: 'translate(0, 0)' },
     ], { duration: 360, easing: 'linear' });
   }
+  function setPhase(p) {
+    phase = p;
+    wrap.dataset.phase = p;
+  }
+  // Level score with no draws: the big button leads to the golden goal.
+  function updateBar() {
+    const level = score.l === score.r && noDraws(getMatch(key));
+    const b = wrap.querySelector('.vs-save');
+    b.innerHTML = level ? '<i aria-hidden="true"></i>Level: golden goal' : 'Save &amp; next match';
+    b.classList.toggle('is-gg', level);
+  }
 
-  async function play() {
-    const m = tournament && getMatch(currentKey());
-    if (!m || !m.left) return;
+  // Build the screen for one match and run the versus intro.
+  async function show(k, start) {
+    const m = getMatch(k);
+    if (!m || !m.left) return close();
+    key = k;
+    score = start;
     const my = ++token;
-    const wait = ms => sleep(ms).then(() => { if (my !== token) throw CANCEL; });
+    const w8 = wait(my);
     const { title, subtitle } = matchLabel(m);
 
     root.innerHTML = `
@@ -1513,38 +1560,155 @@ const intro = (() => {
         <div class="vs-seam"></div>
         <div class="vs-slam"><span>VS</span></div>
         <div class="vs-meta"><b>${escapeHTML(title)}</b><span>${escapeHTML(subtitle)}</span></div>
+        ${scoreBox('l', m.left, m.lc)}${scoreBox('r', m.right, m.rc)}
+        <div class="vs-bar">
+          <button type="button" class="vs-save"></button>
+          <span class="vs-ask">Who scored the golden goal? Tap <b>Golden goal</b> under that player.</span>
+        </div>
+        <div class="vs-gg" aria-hidden="true"><span>Golden goal!</span></div>
         <div class="vs-flash"></div>
-        <div class="vs-hint">Tap anywhere to play</div>
+        <div class="vs-hint">Tap to skip</div>
+        <button type="button" class="vs-close" aria-label="Back to the overview">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
       </div>`;
-    root.classList.remove('leaving');
-    root.hidden = false;
-    document.body.classList.add('intro-open');
-    const w = root.querySelector('.vs-wrap');
+    wrap = root.querySelector('.vs-wrap');
     // the seam runs from 60% at the top to 40% at the bottom
-    w.style.setProperty('--seam', `${Math.atan(.2 * innerWidth / innerHeight)}rad`);
+    wrap.style.setProperty('--seam', `${Math.atan(.2 * innerWidth / innerHeight)}rad`);
+    setPhase('intro');
+    updateBar();
+    root.focus({ preventScroll: true });
 
     try {
       sfx.riser();
-      await wait(60);  w.classList.add('s1');
-      await wait(520); w.classList.add('s2'); sfx.whoosh(.42, 200, 5000);
-      await wait(330); voice(m.lc, .65);
-      await wait(260); w.classList.add('s3'); sfx.whoosh(.42, 300, 6000);
-      await wait(330); voice(m.rc, .65);
-      await wait(520); w.classList.add('s4');
+      await w8(60);  wrap.classList.add('s1');
+      await w8(520); wrap.classList.add('s2'); sfx.whoosh(.42, 200, 5000);
+      await w8(330); voice(m.lc, .65);
+      await w8(260); wrap.classList.add('s3'); sfx.whoosh(.42, 300, 6000);
+      await w8(330); voice(m.rc, .65);
+      await w8(520); wrap.classList.add('s4');
       sfx.impact(1.25);
       sfx.shing();
-      shake(w);
-      const [x, y] = centerOf(w.querySelector('.vs-slam span'));
+      shake(wrap);
+      const [x, y] = centerOf(wrap.querySelector('.vs-slam span'));
       fx.burst(x, y, ['#ffffff', '#ffcf4a', info(m.lc).c[1], info(m.rc).c[1]], 110, 1.8);
-      await wait(650); w.classList.add('s5');
+      await w8(650);
+      toPlay();
     } catch (e) {
       if (e !== CANCEL) throw e;
     }
   }
 
+  // End of the intro (or skipped): show the score controls.
+  function toPlay() {
+    wrap.classList.add('s1', 's2', 's3', 's4', 's5');
+    setPhase('play');
+    wrap.querySelector('.vs-save').focus({ preventScroll: true });
+  }
+  function skip() {
+    if (phase !== 'intro') return;
+    token++;
+    toPlay();
+  }
+
+  function step(side, d) {
+    if (phase !== 'play' && phase !== 'ask') return;
+    score[side] = Math.max(0, Math.min(99, score[side] + d));
+    score.gg = false;
+    const out = wrap.querySelector(`[data-score="${side}"]`);
+    out.textContent = score[side];
+    out.classList.remove('bump');
+    void out.offsetWidth;
+    out.classList.add('bump');
+    sound('tick', .25);
+    if (phase === 'ask' && score.l !== score.r) setPhase('play');
+    updateBar();
+  }
+
+  function save() {
+    if (phase !== 'play' && phase !== 'ask') return;
+    const m = getMatch(key);
+    if (noDraws(m) && score.l === score.r) {
+      setPhase('ask');
+      const ask = wrap.querySelector('.vs-ask');
+      ask.classList.remove('nudge');
+      void ask.offsetWidth;
+      ask.classList.add('nudge');
+      return;
+    }
+    finish(false);
+  }
+  function goldenGoal(side) {
+    if (phase !== 'ask') return;
+    score[side]++;
+    score.gg = true;
+    wrap.querySelector(`[data-score="${side}"]`).textContent = score[side];
+    finish(true);
+  }
+
+  // Store the result, celebrate the winner, then move on to the next match.
+  async function finish(golden) {
+    const m = getMatch(key);
+    const { newChampion } = commitResult(m, score.l, score.r, score.gg);
+    renderSpotlight();
+    setPhase('done');
+    const my = ++token;
+    const w8 = wait(my);
+
+    const side = m.l > m.r ? 'l' : m.r > m.l ? 'r' : null;
+    if (side) wrap.classList.add(`win-${side}`);
+    else wrap.classList.add('drawn');
+    if (golden) {
+      wrap.classList.add('golden');
+      sfx.impact(1.2);
+      sfx.shing();
+      fx.burst(innerWidth / 2, innerHeight / 2, ['#ffcf4a', '#fff3c4', '#ffffff', '#ff8a2a'], 160, 2);
+    }
+    if (side) {
+      const ch = side === 'l' ? m.lc : m.rc;
+      const [x, y] = centerOf(wrap.querySelector(`[data-score="${side}"]`));
+      fx.burst(x, y, [...info(ch).c.slice(0, 2), '#ffcf4a', '#ffffff'], 90, 1.4);
+      voice(ch, .7);
+    } else {
+      sound('tick', .5);
+    }
+
+    try {
+      await w8(golden ? 2100 : 1500);
+      if (newChampion) {
+        close();
+        setTimeout(showChampion, 380);
+        return;
+      }
+      const next = nextKey();
+      if (!next) return close();
+      wrap.classList.add('out');
+      sfx.whoosh(.35, 4000, 300, .4);
+      await w8(480);
+      const n = getMatch(next);
+      show(next, { l: played(n) ? n.l : 0, r: played(n) ? n.r : 0, gg: isGolden(n) });
+    } catch (e) {
+      if (e !== CANCEL) throw e;
+    }
+  }
+
+  function open() {
+    if (!tournament) return;
+    const k = currentKey();
+    if (!getMatch(k)) return;
+    root.classList.remove('leaving');
+    root.hidden = false;
+    document.body.classList.add('intro-open');
+    // Start from what is typed in the overview, so nothing gets lost.
+    show(k, { l: draft.l, r: draft.r, gg: !!draft.gg });
+  }
+
   function close() {
     if (root.hidden) return;
     token++;
+    // An unsaved score goes back to the overview.
+    const keep = (phase === 'play' || phase === 'ask') && key === currentKey() ? { ...score } : null;
+    setPhase('closed');
     root.classList.add('leaving');
     setTimeout(() => {
       if (!root.classList.contains('leaving')) return;
@@ -1552,12 +1716,32 @@ const intro = (() => {
       root.innerHTML = '';
       root.classList.remove('leaving');
       document.body.classList.remove('intro-open');
-      $('saveBtn').focus({ preventScroll: true });
+      renderSpotlight();
+      if (keep) setDraft(keep);
+      $('startBtn').focus({ preventScroll: true });
     }, 340);
   }
 
-  root.addEventListener('click', close);
-  return { play, close, isOpen: () => !root.hidden };
+  root.addEventListener('click', e => {
+    if (phase === 'intro') return skip();
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.classList.contains('vs-close')) return close();
+    if (b.classList.contains('vs-save')) return save();
+    if (b.dataset.gg) return goldenGoal(b.dataset.gg);
+    if (b.dataset.side) return step(b.dataset.side, Number(b.dataset.d));
+  });
+
+  // Enter: skip the intro or save. Escape: back to the overview.
+  function key_(e) {
+    if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+    if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
+      e.preventDefault();
+      if (phase === 'intro') skip();
+      else save();
+    }
+  }
+  return { open, close, onKey: key_, isOpen: () => !root.hidden };
 })();
 
 /* =========================================================
@@ -1783,7 +1967,7 @@ $('soundBtn').onclick = () => {
 };
 document.querySelectorAll('.stepper button').forEach(b =>
   b.addEventListener('click', () => step(b.dataset.side, Number(b.dataset.d))));
-$('startBtn').onclick = intro.play;
+$('startBtn').onclick = matchScreen.open;
 document.querySelectorAll('#ggPick [data-gg]').forEach(b => { b.onclick = () => goldenGoal(b.dataset.gg); });
 $('ggCheck').onchange = () => { draft.gg = $('ggCheck').checked; };
 $('saveBtn').onclick = () => saveResult();
@@ -1795,7 +1979,7 @@ $('champExport').onclick = () => exportCSV($('champExport'));
 $('champClose').onclick = hideChampion;
 $('champAgain').onclick = () => celebrate(tPlayer(championName()).character);
 document.addEventListener('keydown', e => {
-  if (intro.isOpen() && ['Escape', 'Enter', ' '].includes(e.key)) { e.preventDefault(); intro.close(); return; }
+  if (matchScreen.isOpen()) return matchScreen.onKey(e);
   if (e.key === 'Escape' && !$('champion').hidden) hideChampion();
 });
 

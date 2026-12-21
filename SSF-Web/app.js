@@ -515,7 +515,9 @@ function lockCard(card, res) {
    ========================================================= */
 const DEFAULT_SETTINGS = {
   legs: 2,          // league: games per pair (2 = second game with sides switched)
+  tie: 'golden',    // a level game: 'golden' = golden goal decides, 'draw' = it stays a draw
   win: 3, draw: 1, loss: 0,
+  ggWin: 3, ggLoss: 1, // points after a golden goal
   ko: true,         // play a knockout after the league
   koSize: 4,        // players who go through: 2, 4 or 8
   koBestOf: 1,      // games per knockout duel: 1 or best of 3
@@ -529,6 +531,9 @@ function cleanSettings(s) {
     win: clampInt(s.win, 0, 10, d.win),
     draw: clampInt(s.draw, 0, 10, d.draw),
     loss: clampInt(s.loss, 0, 10, d.loss),
+    tie: s.tie === 'draw' ? 'draw' : 'golden',
+    ggWin: clampInt(s.ggWin, 0, 10, d.ggWin),
+    ggLoss: clampInt(s.ggLoss, 0, 10, d.ggLoss),
     ko: s.ko !== false,
     koSize: [2, 4, 8].includes(s.koSize) ? s.koSize : d.koSize,
     koBestOf: s.koBestOf === 3 ? 3 : 1,
@@ -591,19 +596,29 @@ const tPlayer = name => tournament.players.find(p => p.name === name) || { name,
 const winnerOf = m => (m.l > m.r ? m.left : m.right);
 const leagueDone = () => tournament.matches.every(played);
 
+// A game that was level and then won by the next goal.
+const isGolden = m => !!m.gg && played(m) && m.l !== m.r;
+
 function standings() {
-  const pts = { W: settings.win, D: settings.draw, L: settings.loss };
+  // w = all wins, l = normal losses, ggl = losses by golden goal (they still give points)
   const rows = new Map(tournament.players.map(p =>
-    [p.name, { name: p.name, p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0, form: [] }]));
-  const add = (row, res) => { row.form.push(res); row.pts += pts[res]; row[res.toLowerCase()]++; };
+    [p.name, { name: p.name, p: 0, w: 0, d: 0, l: 0, ggw: 0, ggl: 0, gf: 0, ga: 0, pts: 0, form: [] }]));
+  // Form codes: W, D, L; lower case w / l = decided by a golden goal.
+  const add = (row, res, gg) => {
+    row.form.push(gg ? res.toLowerCase() : res);
+    if (res === 'W') { row.w++; if (gg) row.ggw++; row.pts += gg ? settings.ggWin : settings.win; }
+    else if (res === 'L') { if (gg) row.ggl++; else row.l++; row.pts += gg ? settings.ggLoss : settings.loss; }
+    else { row.d++; row.pts += settings.draw; }
+  };
   for (const m of tournament.matches) {
     if (!played(m)) continue;
     const L = rows.get(m.left), R = rows.get(m.right);
     if (!L || !R) continue;
     L.p++; R.p++;
     L.gf += m.l; L.ga += m.r; R.gf += m.r; R.ga += m.l;
-    if (m.l > m.r) { add(L, 'W'); add(R, 'L'); }
-    else if (m.l < m.r) { add(L, 'L'); add(R, 'W'); }
+    const gg = isGolden(m);
+    if (m.l > m.r) { add(L, 'W', gg); add(R, 'L', gg); }
+    else if (m.l < m.r) { add(L, 'L', gg); add(R, 'W', gg); }
     else { add(L, 'D'); add(R, 'D'); }
   }
   return [...rows.values()].sort((a, b) =>
@@ -800,7 +815,8 @@ function miniHTML(character, extra = '') {
 function renderSpotlight({ swap = false } = {}) {
   const key = currentKey();
   const m = getMatch(key);
-  draft = { l: played(m) ? m.l : 0, r: played(m) ? m.r : 0 };
+  draft = { l: played(m) ? m.l : 0, r: played(m) ? m.r : 0, gg: isGolden(m) };
+  ggAsk = false;
   $('spHint').textContent = '';
 
   const fill = (side, name, character, role, isSub) => {
@@ -826,6 +842,9 @@ function renderSpotlight({ swap = false } = {}) {
   document.querySelector('[data-out="l"]').textContent = draft.l;
   document.querySelector('[data-out="r"]').textContent = draft.r;
   $('spotlight').classList.toggle('is-ko', !!m.ko);
+  $('ggPick').querySelector('[data-gg="l"] span').textContent = m.left;
+  $('ggPick').querySelector('[data-gg="r"] span').textContent = m.right;
+  updateSaveArea(m);
 
   if (swap && !reducedMotion) {
     const sp = $('spotlight');
@@ -844,26 +863,61 @@ function step(side, d) {
   out.classList.add('bump');
   $('spHint').textContent = '';
   sound('tick', .25);
+  updateSaveArea(getMatch(currentKey()));
 }
 
-function saveResult() {
+// "Save" on a level score when draws are off: ask who scored the golden goal.
+const noDraws = m => !!m.ko || settings.tie === 'golden';
+let ggAsk = false;
+function updateSaveArea(m) {
+  const level = draft.l === draft.r;
+  if (!level || !noDraws(m)) ggAsk = false;
+  const pick = ggAsk;
+  $('ggPick').hidden = !pick;
+  $('saveBtn').hidden = pick;
+  $('ggToggle').hidden = !noDraws(m) || level;
+  $('ggCheck').checked = !!draft.gg;
+}
+function goldenGoal(side) {
+  draft[side]++;
+  draft.gg = true;
+  ggAsk = false;
+  $('ggPick').hidden = true;
+  const out = document.querySelector(`[data-out="${side}"]`);
+  out.textContent = draft[side];
+  saveResult({ golden: true });
+}
+
+function saveResult({ golden = false } = {}) {
   const m = getMatch(currentKey());
-  if (m.ko && draft.l === draft.r) {
-    const hint = $('spHint');
-    hint.textContent = 'A knockout match needs a winner. Play on until someone scores.';
-    hint.classList.remove('nudge');
-    void hint.offsetWidth;
-    hint.classList.add('nudge');
+  if (noDraws(m) && draft.l === draft.r) {
+    ggAsk = true;
+    updateSaveArea(m);
+    const pick = $('ggPick');
+    pick.classList.remove('nudge');
+    void pick.offsetWidth;
+    pick.classList.add('nudge');
     return;
   }
   const leagueWasDone = leagueDone();
   const champBefore = championName();
   m.l = draft.l;
   m.r = draft.r;
+  m.gg = noDraws(m) && !!draft.gg;
   syncPlayoffs();
   saveTournament();
 
   const sp = $('spotlight');
+  if (golden) {
+    const banner = $('ggBanner');
+    banner.classList.remove('show');
+    void banner.offsetWidth;
+    banner.classList.add('show');
+    sfx.impact(1.1);
+    sfx.shing();
+    const [gx, gy] = centerOf(sp);
+    fx.burst(gx, gy, ['#ffcf4a', '#fff3c4', '#ffffff', '#ff8a2a'], 120, 1.6);
+  }
   sp.classList.remove('flash');
   void sp.offsetWidth;
   if (!reducedMotion) sp.classList.add('flash');
@@ -885,7 +939,7 @@ function saveResult() {
   renderTable(true);
   renderFixtures(true);
   renderProgress();
-  setTimeout(() => renderSpotlight({ swap: true }), reducedMotion ? 0 : 380);
+  setTimeout(() => renderSpotlight({ swap: true }), reducedMotion ? 0 : golden ? 1500 : 380);
 
   if (!leagueWasDone && leagueDone() && tournament.playoffs) {
     showToast(`League done. The top ${tournament.playoffs.size} play the knockout!`);
@@ -896,6 +950,7 @@ function saveResult() {
 function clearResult() {
   const m = getMatch(currentKey());
   m.l = m.r = null;
+  delete m.gg;
   syncPlayoffs();
   saveTournament();
   selected = null;
@@ -1031,10 +1086,15 @@ function renderTable(animate) {
   const rows = standings();
   const anyPlayed = tournament.matches.some(played);
   const qualify = tournament.playoffs ? tournament.playoffs.size : koSizeFor(tournament.players.length);
+  // With golden goals there are no draws: show losses by golden goal instead.
+  const showDraws = settings.tie === 'draw' || rows.some(r => r.d);
+  const cols = showDraws
+    ? '<span class="hide-sm" title="Drawn">D</span><span class="hide-sm" title="Lost">L</span>'
+    : '<span class="hide-sm" title="Lost">L</span><span class="hide-sm" title="Lost by golden goal (still gets points)">GG</span>';
   box.innerHTML = `
     <div class="st-row st-headrow">
       <span>#</span><span></span><span class="st-name">Player</span><span class="form">Form</span>
-      <span class="hide-sm" title="Played">P</span><span class="hide-sm" title="Won">W</span><span class="hide-sm" title="Drawn">D</span><span class="hide-sm" title="Lost">L</span>
+      <span class="hide-sm" title="Played">P</span><span class="hide-sm" title="Won">W</span>${cols}
       <span title="Goals for and against">Goals</span><span title="Goal difference">+/−</span><span title="Points">Pts</span>
     </div>`;
   rows.forEach((s, i) => {
@@ -1048,7 +1108,7 @@ function renderTable(animate) {
         ${miniHTML(p.character)}
         <span class="st-name">${i === 0 && anyPlayed ? CROWN : ''}<span class="nm"></span></span>
         <span class="form">${Array.from({ length: 5 }, (_, k) => `<i class="${form[k] || ''}"></i>`).join('')}</span>
-        <span class="hide-sm">${s.p}</span><span class="hide-sm">${s.w}</span><span class="hide-sm">${s.d}</span><span class="hide-sm">${s.l}</span>
+        <span class="hide-sm">${s.p}</span><span class="hide-sm">${s.w}</span>${showDraws ? `<span class="hide-sm">${s.d}</span><span class="hide-sm">${s.l}</span>` : `<span class="hide-sm">${s.l}</span><span class="hide-sm">${s.ggl}</span>`}
         <span>${s.gf}:${s.ga}</span>
         <span>${diff > 0 ? '+' + diff : diff}</span>
         <span class="st-pts">${s.pts}</span>
@@ -1107,7 +1167,7 @@ function renderFixtures(scrollToNext) {
     const row = html`
       <button type="button" class="${cls}">
         <span class="who home${done && m.l > m.r ? ' won' : ''}">${miniHTML(m.lc)}<span></span></span>
-        <span class="score">${done ? `${m.l} : ${m.r}` : key === next ? '<i class="live-dot"></i>Next' : 'vs'}</span>
+        <span class="score">${done ? `${m.l} : ${m.r}${isGolden(m) ? '<em class="gg-tag" title="Golden goal">GG</em>' : ''}` : key === next ? '<i class="live-dot"></i>Next' : 'vs'}</span>
         <span class="who away${done && m.r > m.l ? ' won' : ''}">${miniHTML(m.rc, m.rSub ? 'sub' : '')}<span></span></span>
       </button>`;
     const [l, r] = row.querySelectorAll('.who > span:last-child');
@@ -1196,15 +1256,18 @@ function describePlan(n) {
   if (n < 2) return 'Pick at least 2 players to see the plan.';
   const league = n * (n - 1) / 2 * settings.legs;
   const size = koSizeFor(n);
+  const level = settings.tie === 'golden'
+    ? ` A level game goes to a golden goal: the winner gets ${settings.ggWin}, the loser ${settings.ggLoss} ${settings.ggLoss === 1 ? 'point' : 'points'}.`
+    : '';
   let s = `${n} players: ${league} league matches`;
-  if (!size) return `${s}. The leader of the table wins.`;
+  if (!size) return `${s}. The leader of the table wins.${level}`;
   const stages = [];
   for (let c = size / 2; c >= 1; c /= 2) stages.push(c === 1 ? 'a final' : `${STAGE(c).toLowerCase()}s`);
   s += `, then the top ${size} play ${stages.length > 1 ? `${stages.slice(0, -1).join(', ')} and ${stages[stages.length - 1]}` : stages[0]}`;
   if (settings.koBestOf > 1) s += `, each best of ${settings.koBestOf}`;
   if (settings.thirdPlace && size >= 4) s += ', plus a match for 3rd place';
   if (size < settings.koSize) s += `. Only ${size} go through, because there are ${n} players`;
-  return `${s}.`;
+  return `${s}.${level}`;
 }
 
 function renderRules() {
@@ -1219,7 +1282,11 @@ function renderRules() {
       if (key === 'thirdPlace') b.disabled = n >= 2 && koSizeFor(n) < 4;
     });
   });
-  box.querySelectorAll('.num').forEach(num => { num.querySelector('output').textContent = settings[num.dataset.key]; });
+  box.querySelector('.nums').dataset.mode = settings.tie;
+  box.querySelectorAll('.num').forEach(num => {
+    num.querySelector('output').textContent = settings[num.dataset.key];
+    if (num.dataset.show) num.hidden = num.dataset.show !== settings.tie;
+  });
   box.querySelectorAll('.ko-only').forEach(row => row.classList.toggle('off', !settings.ko));
   $('rulesPlan').textContent = describePlan(n);
   const notes = [];
@@ -1494,6 +1561,201 @@ const intro = (() => {
 })();
 
 /* =========================================================
+   Stats export: one CSV file with a summary, the full table
+   and every match, as far as the tournament has come
+   ========================================================= */
+// Follow the computer's number style: German Excel wants ";" and "1,50", English wants "," and "1.50".
+const DECIMAL_COMMA = (1.5).toLocaleString().includes(',');
+const CSV_SEP = DECIMAL_COMMA ? ';' : ',';
+const dec = (x, digits = 2) => (Number.isFinite(x) ? x.toFixed(digits) : '0.00').replace('.', DECIMAL_COMMA ? ',' : '.');
+
+function csvCell(v) {
+  if (v === null || v === undefined) return '';
+  if (typeof v === 'number') return String(v);
+  let s = String(v);
+  if (/^[=+\-@]/.test(s)) s = `'${s}`; // a name must never run as a spreadsheet formula
+  return s.includes(CSV_SEP) || /["\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+const csvRow = cells => cells.map(csvCell).join(CSV_SEP);
+
+// Every game in play order, league first. Each entry knows its stage.
+function allGames() {
+  const games = tournament.matches.map(m => ({ m, stage: 'League', ko: false }));
+  const po = tournament.playoffs;
+  if (po) for (const tie of playOrder(po)) for (const g of tie.games) games.push({ m: g, stage: tie.stage, ko: true });
+  return games;
+}
+
+// Numbers for one player over a list of games (as left/right "m" objects).
+function statLine(name, games) {
+  const s = { p: 0, w: 0, d: 0, l: 0, ggw: 0, ggl: 0, gf: 0, ga: 0, cs: 0, fts: 0, hw: 0, hd: 0, hl: 0, aw: 0, ad: 0, al: 0,
+    best: null, worst: null, streak: 0, run: 0, sub: 0 };
+  for (const m of games) {
+    if (m.left !== name && m.right !== name) continue;
+    const home = m.left === name;
+    if (!home && m.rSub) s.sub++;
+    if (!played(m)) continue;
+    const gf = home ? m.l : m.r, ga = home ? m.r : m.l, opp = home ? m.right : m.left;
+    const res = gf > ga ? 'w' : gf < ga ? 'l' : 'd';
+    s.p++; s[res]++; s[(home ? 'h' : 'a') + res]++;
+    if (isGolden(m)) s[res === 'w' ? 'ggw' : 'ggl']++;
+    s.gf += gf; s.ga += ga;
+    if (ga === 0) s.cs++;
+    if (gf === 0) s.fts++;
+    const score = { diff: gf - ga, gf, text: `${gf}:${ga} vs ${opp}` };
+    if (res === 'w' && (!s.best || score.diff > s.best.diff || (score.diff === s.best.diff && gf > s.best.gf))) s.best = score;
+    if (res === 'l' && (!s.worst || score.diff < s.worst.diff)) s.worst = score;
+    s.run = res === 'w' ? s.run + 1 : 0;
+    s.streak = Math.max(s.streak, s.run);
+  }
+  return s;
+}
+
+// Where a player ended up (or stands right now).
+function finishOf(name, rank) {
+  const po = tournament.playoffs;
+  const size = po ? po.size : koSizeFor(tournament.players.length);
+  if (!size) {
+    if (!leagueDone()) return 'League running';
+    return rank === 1 ? 'Champion' : `${ORDINAL(rank)} place`;
+  }
+  if (!po) return 'League running';
+  if (!po.seeds.includes(name)) return 'Not in knockout';
+  const fin = finalTie(po);
+  const champ = tieWinner(fin, po.bestOf);
+  if (champ === name) return 'Champion';
+  if (champ && (fin.left === name || fin.right === name)) return 'Runner-up';
+  const third = po.third;
+  if (third && (third.left === name || third.right === name)) {
+    const w = tieWinner(third, po.bestOf);
+    return !w ? 'Plays for 3rd place' : w === name ? '3rd place' : '4th place';
+  }
+  for (const round of po.rounds) {
+    for (const tie of round) {
+      if (tieLoser(tie, po.bestOf) === name) return `Out in ${round.length === 1 ? 'final' : STAGE(round.length).toLowerCase()}`;
+    }
+  }
+  return 'Still in knockout';
+}
+
+function buildCSV() {
+  const table = standings();
+  const games = allGames();
+  const leagueGames = tournament.matches;
+  const koGames = games.filter(g => g.ko).map(g => g.m);
+  const everyGame = games.map(g => g.m);
+  const playedLeague = leagueGames.filter(played);
+  const lines = [];
+
+  // 1. Summary
+  const goals = playedLeague.reduce((n, m) => n + m.l + m.r, 0);
+  const homeWins = playedLeague.filter(m => m.l > m.r).length;
+  const awayWins = playedLeague.filter(m => m.r > m.l).length;
+  const allStats = table.map(s => ({ name: s.name, all: statLine(s.name, everyGame) }));
+  const leaders = (pick, better) => {
+    if (!allStats.some(x => x.all.p)) return '';
+    const best = allStats.filter(x => x.all.p).reduce((b, x) => (better(pick(x), b) ? pick(x) : b), pick(allStats.find(x => x.all.p)));
+    return `${allStats.filter(x => x.all.p && pick(x) === best).map(x => x.name).join(' & ')} (${typeof best === 'number' && !Number.isInteger(best) ? dec(best) : best})`;
+  };
+  const biggest = everyGame.filter(played).reduce((b, m) => (!b || Math.abs(m.l - m.r) > Math.abs(b.l - b.r) ? m : b), null);
+  const po = tournament.playoffs;
+  const koSize = po ? po.size : koSizeFor(tournament.players.length);
+  const now = new Date();
+  lines.push(csvRow(['Smash Football stats']));
+  lines.push(csvRow(['Exported', now.toLocaleString()]));
+  lines.push(csvRow(['Players', tournament.players.length]));
+  lines.push(csvRow(['League', `${tournament.legs === 2 ? 'Twice' : 'Once'} against everyone`]));
+  lines.push(csvRow(['Points', settings.tie === 'golden'
+    ? `Win ${settings.win}, loss ${settings.loss}. Level games go to a golden goal: winner ${settings.ggWin}, loser ${settings.ggLoss}`
+    : `Win ${settings.win}, draw ${settings.draw}, loss ${settings.loss}`]));
+  lines.push(csvRow(['Knockout', koSize ? `Top ${koSize}, ${(po ? po.bestOf : settings.koBestOf) > 1 ? 'best of 3' : 'one match'} per duel${(po ? po.third : settings.thirdPlace && koSize >= 4) ? ', with 3rd place match' : ''}` : 'None']));
+  lines.push(csvRow(['League matches played', `${playedLeague.length} of ${leagueGames.length}`]));
+  lines.push(csvRow(['Knockout games played', koGames.filter(played).length]));
+  lines.push(csvRow(['Champion', championName() || 'Not decided yet']));
+  lines.push(csvRow(['League goals', goals]));
+  lines.push(csvRow(['League goals per match', dec(playedLeague.length ? goals / playedLeague.length : 0)]));
+  lines.push(csvRow(['League home wins / draws / away wins', `${homeWins} / ${playedLeague.length - homeWins - awayWins} / ${awayWins}`]));
+  lines.push(csvRow(['Games decided by golden goal (all games)', everyGame.filter(isGolden).length]));
+  lines.push(csvRow(['Most goals scored (all games)', leaders(x => x.all.gf, (a, b) => a > b)]));
+  lines.push(csvRow(['Fewest goals against per game (all games)', leaders(x => x.all.ga / x.all.p, (a, b) => a < b)]));
+  lines.push(csvRow(['Most clean sheets (all games)', leaders(x => x.all.cs, (a, b) => a > b)]));
+  lines.push(csvRow(['Biggest win', biggest && biggest.l !== biggest.r
+    ? `${winnerOf(biggest)} ${Math.max(biggest.l, biggest.r)}:${Math.min(biggest.l, biggest.r)} vs ${winnerOf(biggest) === biggest.left ? biggest.right : biggest.left}` : '']));
+  lines.push('');
+
+  // 2. Table: league numbers first, then the knockout and all games
+  lines.push(csvRow(['League table (points only come from league games)']));
+  lines.push(csvRow(['Position', 'Player', 'Main character', 'Sub character',
+    'Played', 'Won', 'Drawn', 'Lost', 'Won by golden goal', 'Lost by golden goal', 'Goals for', 'Goals against', 'Goal difference', 'Points',
+    'Points per game', 'Win %', 'Goals for per game', 'Goals against per game',
+    'Clean sheets (no goal against)', 'Failed to score',
+    'Home won', 'Home drawn', 'Home lost', 'Away won', 'Away drawn', 'Away lost',
+    'Biggest win', 'Biggest loss', 'Longest win streak', 'Form (last 5, oldest first)',
+    'Knockout played', 'Knockout won', 'Knockout lost', 'Knockout goals for', 'Knockout goals against',
+    'All games played', 'All games goals for', 'All games goals against', 'Games played with the sub',
+    'Finish']));
+  table.forEach((row, i) => {
+    const p = tPlayer(row.name);
+    const lg = statLine(row.name, leagueGames);
+    const ko = statLine(row.name, koGames);
+    const all = statLine(row.name, everyGame);
+    lines.push(csvRow([i + 1, row.name, info(p.character).label, info(p.spare).label,
+      lg.p, lg.w, lg.d, lg.l, lg.ggw, lg.ggl, lg.gf, lg.ga, lg.gf - lg.ga, row.pts,
+      dec(lg.p ? row.pts / lg.p : 0), lg.p ? Math.round(lg.w / lg.p * 100) : 0, dec(lg.p ? lg.gf / lg.p : 0), dec(lg.p ? lg.ga / lg.p : 0),
+      lg.cs, lg.fts,
+      lg.hw, lg.hd, lg.hl, lg.aw, lg.ad, lg.al,
+      lg.best ? lg.best.text : '', lg.worst ? lg.worst.text : '', lg.streak, row.form.slice(-5).join('').toUpperCase(),
+      ko.p, ko.w, ko.l, ko.gf, ko.ga,
+      all.p, all.gf, all.ga, all.sub,
+      finishOf(row.name, i + 1)]));
+  });
+  lines.push('');
+
+  // 3. Every match, also the ones not played yet
+  const half = tournament.rests.length / 2;
+  lines.push(csvRow(['Matches']));
+  lines.push(csvRow(['Stage', 'Round', 'Leg or game', 'Home player', 'Home character', 'Away player', 'Away character',
+    'Away plays the sub', 'Home goals', 'Away goals', 'Golden goal', 'Result', 'Winner']));
+  for (const { m, stage, ko } of games) {
+    const done = played(m);
+    const result = !done ? 'Not played' : m.l > m.r ? 'Home win' : m.r > m.l ? 'Away win' : 'Draw';
+    lines.push(csvRow([stage, ko ? '' : m.round,
+      ko ? `Game ${m.game + 1}` : tournament.legs === 2 ? (m.round <= half ? 'First leg' : 'Second leg') : '',
+      m.left, info(m.lc).label, m.right, info(m.rc).label, m.rSub ? 'Yes' : 'No',
+      done ? m.l : '', done ? m.r : '', isGolden(m) ? 'Yes' : done ? 'No' : '', result, done && m.l !== m.r ? winnerOf(m) : '']));
+  }
+  // The BOM tells Excel the file is UTF-8, so names like "Jörg" stay intact.
+  return '﻿' + lines.join('\r\n') + '\r\n';
+}
+
+function exportCSV(btn) {
+  if (!tournament) return;
+  const d = new Date();
+  const pad = n => String(n).padStart(2, '0');
+  const file = `smash-football-${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}-${pad(d.getMinutes())}.csv`;
+  const url = URL.createObjectURL(new Blob([buildCSV()], { type: 'text/csv;charset=utf-8' }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = file;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+
+  const [x, y] = centerOf(btn);
+  fx.burst(x, y, ['#3fc7ff', '#7dffb0', '#ffffff', '#ffcf4a'], 46, 1);
+  sound('tick', .4);
+  const label = btn.querySelector('b');
+  if (label) {
+    const was = label.dataset.text || (label.dataset.text = label.textContent);
+    label.textContent = 'Saved';
+    btn.classList.add('saved');
+    clearTimeout(btn._timer);
+    btn._timer = setTimeout(() => { label.textContent = was; btn.classList.remove('saved'); }, 1800);
+  }
+}
+
+/* =========================================================
    Toast
    ========================================================= */
 let toastTimer = null;
@@ -1522,10 +1784,14 @@ $('soundBtn').onclick = () => {
 document.querySelectorAll('.stepper button').forEach(b =>
   b.addEventListener('click', () => step(b.dataset.side, Number(b.dataset.d))));
 $('startBtn').onclick = intro.play;
-$('saveBtn').onclick = saveResult;
+document.querySelectorAll('#ggPick [data-gg]').forEach(b => { b.onclick = () => goldenGoal(b.dataset.gg); });
+$('ggCheck').onchange = () => { draft.gg = $('ggCheck').checked; };
+$('saveBtn').onclick = () => saveResult();
 $('clearBtn').onclick = clearResult;
 $('toastBtn').onclick = () => { hideToast(); $('league').scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth' }); };
 $('champOpen').onclick = showChampion;
+$('exportBtn').onclick = () => exportCSV($('exportBtn'));
+$('champExport').onclick = () => exportCSV($('champExport'));
 $('champClose').onclick = hideChampion;
 $('champAgain').onclick = () => celebrate(tPlayer(championName()).character);
 document.addEventListener('keydown', e => {

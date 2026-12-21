@@ -71,10 +71,19 @@
             </div>
           </div>
           <div class="opt">
+            <span class="opt-label">When the score is level</span>
+            <div class="seg" data-key="tie">
+              <button type="button" data-v='"golden"'>Golden goal decides</button>
+              <button type="button" data-v='"draw"'>Draw</button>
+            </div>
+          </div>
+          <div class="opt">
             <span class="opt-label">Points</span>
             <div class="nums">
               <div class="num" data-key="win"><span>Win</span><button type="button" data-d="-1" aria-label="Fewer points for a win">−</button><output>3</output><button type="button" data-d="1" aria-label="More points for a win">+</button></div>
-              <div class="num" data-key="draw"><span>Draw</span><button type="button" data-d="-1" aria-label="Fewer points for a draw">−</button><output>1</output><button type="button" data-d="1" aria-label="More points for a draw">+</button></div>
+              <div class="num" data-key="ggWin" data-show="golden"><span>Golden goal win</span><button type="button" data-d="-1" aria-label="Fewer points for a golden goal win">−</button><output>3</output><button type="button" data-d="1" aria-label="More points for a golden goal win">+</button></div>
+              <div class="num" data-key="ggLoss" data-show="golden"><span>Golden goal loss</span><button type="button" data-d="-1" aria-label="Fewer points for a golden goal loss">−</button><output>1</output><button type="button" data-d="1" aria-label="More points for a golden goal loss">+</button></div>
+              <div class="num" data-key="draw" data-show="draw"><span>Draw</span><button type="button" data-d="-1" aria-label="Fewer points for a draw">−</button><output>1</output><button type="button" data-d="1" aria-label="More points for a draw">+</button></div>
               <div class="num" data-key="loss"><span>Loss</span><button type="button" data-d="-1" aria-label="Fewer points for a loss">−</button><output>0</output><button type="button" data-d="1" aria-label="More points for a loss">+</button></div>
             </div>
           </div>
@@ -133,10 +142,16 @@
           <div class="bar"><i id="progressBar"></i></div>
           <button class="champ-open" id="champOpen" hidden>Show the champion</button>
         </div>
+        <div class="league-actions">
         <button class="rules-btn" type="button" data-open-rules>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
           <span><b>Change rules</b><small data-rules-summary></small></span>
         </button>
+        <button class="rules-btn export-btn" type="button" id="exportBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12"/><path d="m7 10 5 5 5-5"/><path d="M5 21h14"/></svg>
+          <span><b>Export stats</b><small>CSV file for Excel or Numbers</small></span>
+        </button>
+        </div>
       </div>
 
       <div class="spotlight" id="spotlight">
@@ -159,9 +174,16 @@
           <span class="vs" aria-hidden="true">VS</span>
           <button class="start" id="startBtn" type="button">Start match</button>
           <button class="save" id="saveBtn" type="button">Save result</button>
+          <label class="gg-toggle" id="ggToggle" hidden><input type="checkbox" id="ggCheck"> Won by golden goal</label>
+          <div class="gg-pick" id="ggPick" hidden>
+            <span class="gg-title">No draws! Who scored the golden goal?</span>
+            <button type="button" class="gg-btn" data-gg="l"><i aria-hidden="true"></i><span></span></button>
+            <button type="button" class="gg-btn" data-gg="r"><i aria-hidden="true"></i><span></span></button>
+          </div>
           <span class="sp-hint" id="spHint" role="alert"></span>
           <button class="ghost" id="clearBtn" type="button" hidden>Clear result</button>
         </div>
+        <div class="gg-banner" id="ggBanner" aria-hidden="true"><span>Golden goal!</span></div>
         <div class="sp-side away" id="spAway">
           <img class="sp-art" alt="">
           <div class="sp-meta">
@@ -213,6 +235,7 @@
       <div class="champ-actions">
         <button type="button" id="champClose">See the table</button>
         <button type="button" class="alt" id="champAgain">Celebrate again</button>
+        <button type="button" class="alt" id="champExport"><b>Download stats</b></button>
       </div>
     </div>
   </div>

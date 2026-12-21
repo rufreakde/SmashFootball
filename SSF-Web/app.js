@@ -19,7 +19,7 @@ const CHARS = {
 const CHARACTERS = Object.keys(CHARS);
 const NONE = 'None';
 const NONE_INFO = { label: '', c: ['#2b3170', '#1a1f52', '#0b0e2e'] };
-const KEYS = { players: 'ssf-players', tournament: 'ssf-tournament', sound: 'ssf-sound' };
+const KEYS = { players: 'ssf-players', tournament: 'ssf-tournament', sound: 'ssf-sound', settings: 'ssf-settings' };
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const finePointer = matchMedia('(hover: hover) and (pointer: fine)').matches;
@@ -55,7 +55,7 @@ let players = loadPlayers();
 let tournament = loadTournament();
 let soundOn = localStorage.getItem(KEYS.sound) !== 'off';
 let drawing = false;
-let selected = null;          // match key picked by hand ("L12", "sf1", "final"), or null = next match
+let selected = null;          // match key picked by hand ("L12", "K:r0t1:0"), or null = next match
 let persist = true;           // false = keep everything in memory only
 let draft = { l: 0, r: 0 };   // score shown in the spotlight
 let armTimer = null;
@@ -69,7 +69,10 @@ function loadTournament() {
   const ok = t && Array.isArray(t.matches) && Array.isArray(t.rests) && Array.isArray(t.players)
     && t.matches.every(m => CHARS[m.lc] && CHARS[m.rc]);
   if (!ok && t) localStorage.removeItem(KEYS.tournament);
-  return ok ? t : null;
+  if (!ok) return null;
+  t.legs = t.legs === 1 ? 1 : 2;
+  if (t.playoffs && !Array.isArray(t.playoffs.rounds)) t.playoffs = null; // old knockout format: rebuild it
+  return t;
 }
 function loadPlayers() {
   const raw = loadJSON(KEYS.players) || [];
@@ -236,12 +239,13 @@ function renderSquadInfo() {
   const n = players.length;
   const info = $('squadInfo');
   if (n < 2) info.textContent = n === 1 ? '1 player. Add one more for a league.' : 'Tap the names of everyone who plays.';
-  else info.textContent = `${n} players, ${n * (n - 1)} league matches`;
+  else info.textContent = `${n} players, ${n * (n - 1) / 2 * settings.legs} league matches`;
   if (tournament && !rosterMatchesTournament()) info.textContent += '. Draw again to put the changes into the league.';
   if (!$('drawBtn').classList.contains('armed')) {
     $('drawSub').textContent = n ? `${n} ${n === 1 ? 'card' : 'cards'} ready` : 'Add players first';
   }
   $('drawBtn').disabled = n === 0;
+  renderRulesSummary();
 }
 
 function rosterMatchesTournament() {
@@ -506,10 +510,46 @@ function lockCard(card, res) {
 }
 
 /* =========================================================
-   League schedule: everyone plays everyone twice
+   Tournament rules (settings) with sensible defaults
+   ========================================================= */
+const DEFAULT_SETTINGS = {
+  legs: 2,          // league: games per pair (2 = second game with sides switched)
+  win: 3, draw: 1, loss: 0,
+  ko: true,         // play a knockout after the league
+  koSize: 4,        // players who go through: 2, 4 or 8
+  koBestOf: 1,      // games per knockout duel: 1 or best of 3
+  thirdPlace: false,
+};
+const clampInt = (v, lo, hi, fallback) => (Number.isInteger(v) ? Math.max(lo, Math.min(hi, v)) : fallback);
+function cleanSettings(s) {
+  const d = DEFAULT_SETTINGS;
+  return {
+    legs: s.legs === 1 ? 1 : 2,
+    win: clampInt(s.win, 0, 10, d.win),
+    draw: clampInt(s.draw, 0, 10, d.draw),
+    loss: clampInt(s.loss, 0, 10, d.loss),
+    ko: s.ko !== false,
+    koSize: [2, 4, 8].includes(s.koSize) ? s.koSize : d.koSize,
+    koBestOf: s.koBestOf === 3 ? 3 : 1,
+    thirdPlace: s.thirdPlace === true,
+  };
+}
+let settings = cleanSettings({ ...DEFAULT_SETTINGS, ...(loadJSON(KEYS.settings) || {}) });
+function saveSettings() { if (persist) localStorage.setItem(KEYS.settings, JSON.stringify(settings)); }
+
+// How many players really go through: the biggest power of 2 that fits.
+function koSizeFor(n) {
+  if (!settings.ko || n < 2) return 0;
+  let size = 2;
+  while (size * 2 <= Math.min(settings.koSize, n)) size *= 2;
+  return size;
+}
+
+/* =========================================================
+   League schedule: everyone plays everyone once or twice
    (circle method; sides swap in the second leg)
    ========================================================= */
-function makeTournament(list) {
+function makeTournament(list, legs = settings.legs) {
   const names = list.map(p => p.name);
   const slots = names.length % 2 ? [...names, null] : [...names];
   const n = slots.length;
@@ -525,7 +565,7 @@ function makeTournament(list) {
     slots.splice(1, 0, slots.pop()); // rotate everyone but the first
   }
   const secondLeg = firstLeg.map(r => ({ rests: r.rests, games: r.games.map(([a, b]) => [b, a]) }));
-  const rounds = [...firstLeg, ...secondLeg];
+  const rounds = legs === 2 ? [...firstLeg, ...secondLeg] : firstLeg;
   const matches = [];
   rounds.forEach((r, ri) => r.games.forEach(([left, right]) => {
     const L = list.find(p => p.name === left), R = list.find(p => p.name === right);
@@ -539,6 +579,7 @@ function makeTournament(list) {
   }));
   return {
     players: list.map(p => ({ name: p.name, character: p.character, spare: p.spare })),
+    legs,
     rests: rounds.map(r => r.rests),
     matches,
     playoffs: null,
@@ -548,80 +589,186 @@ function makeTournament(list) {
 const tPlayer = name => tournament.players.find(p => p.name === name) || { name, character: NONE, spare: NONE };
 const winnerOf = m => (m.l > m.r ? m.left : m.right);
 const leagueDone = () => tournament.matches.every(played);
-const PO_KEYS = ['sf1', 'sf2', 'final'];
-
-// A match is addressed by a key: "L12" = league match 12, or "sf1" / "sf2" / "final".
-function getMatch(key) {
-  if (!key) return null;
-  if (key[0] === 'L') return tournament.matches[Number(key.slice(1))] || null;
-  return (tournament.playoffs && tournament.playoffs[key]) || null;
-}
-function nextKey() {
-  const i = tournament.matches.findIndex(m => !played(m));
-  if (i !== -1) return 'L' + i;
-  const po = tournament.playoffs;
-  if (!po) return null;
-  return PO_KEYS.find(k => po[k] && po[k].left && !played(po[k])) || null;
-}
-function currentKey() {
-  if (selected && getMatch(selected) && getMatch(selected).left) return selected;
-  return nextKey() || (tournament.playoffs ? 'final' : 'L' + (tournament.matches.length - 1));
-}
 
 function standings() {
+  const pts = { W: settings.win, D: settings.draw, L: settings.loss };
   const rows = new Map(tournament.players.map(p =>
     [p.name, { name: p.name, p: 0, w: 0, d: 0, l: 0, gf: 0, ga: 0, pts: 0, form: [] }]));
+  const add = (row, res) => { row.form.push(res); row.pts += pts[res]; row[res.toLowerCase()]++; };
   for (const m of tournament.matches) {
     if (!played(m)) continue;
     const L = rows.get(m.left), R = rows.get(m.right);
     if (!L || !R) continue;
     L.p++; R.p++;
     L.gf += m.l; L.ga += m.r; R.gf += m.r; R.ga += m.l;
-    if (m.l > m.r) { L.w++; R.l++; L.pts += 3; L.form.push('W'); R.form.push('L'); }
-    else if (m.l < m.r) { R.w++; L.l++; R.pts += 3; L.form.push('L'); R.form.push('W'); }
-    else { L.d++; R.d++; L.pts++; R.pts++; L.form.push('D'); R.form.push('D'); }
+    if (m.l > m.r) { add(L, 'W'); add(R, 'L'); }
+    else if (m.l < m.r) { add(L, 'L'); add(R, 'W'); }
+    else { add(L, 'D'); add(R, 'D'); }
   }
   return [...rows.values()].sort((a, b) =>
     b.pts - a.pts || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf || a.name.localeCompare(b.name));
 }
 
-/* ---------- knockout tree: top 4 of the league (top 2 with fewer than 4 players) ---------- */
+/* ---------- knockout: the top of the table, seeded 1 vs last ---------- */
+const STAGE = count => (count === 1 ? 'Final' : count === 2 ? 'Semifinal' : count === 4 ? 'Quarterfinal' : `Round of ${count * 2}`);
+const SHORT = stage => stage.replace('Quarterfinal', 'QF').replace('Semifinal', 'SF').replace('Round of', 'R');
+const ORDINAL = n => `${n}${['th', 'st', 'nd', 'rd'][n % 10 > 3 || Math.floor(n / 10) === 1 ? 0 : n % 10]}`;
+
+// Seed order so that 1 and 2 can only meet in the final: 4 -> 1,4,2,3; 8 -> 1,8,4,5,2,7,3,6
+function bracketOrder(size) {
+  let a = [1, 2];
+  while (a.length < size) { const sum = a.length * 2 + 1; a = a.flatMap(s => [s, sum - s]); }
+  return a;
+}
+function skeleton(size, seeds) {
+  const rounds = [];
+  for (let count = size / 2, r = 0; count >= 1; count /= 2, r++) {
+    rounds.push(Array.from({ length: count }, (_, t) => ({
+      key: `r${r}t${t}`, stage: count === 1 ? 'Final' : `${STAGE(count)} ${t + 1}`, left: null, right: null, games: [],
+    })));
+  }
+  const order = bracketOrder(size);
+  rounds[0].forEach((tie, t) => {
+    tie.left = seeds[order[2 * t] - 1] || null;
+    tie.right = seeds[order[2 * t + 1] - 1] || null;
+  });
+  return rounds;
+}
+function createPlayoffs(size) {
+  const seeds = standings().slice(0, size).map(s => s.name);
+  return {
+    size,
+    bestOf: settings.koBestOf,
+    seeds,
+    rounds: skeleton(size, seeds),
+    third: settings.thirdPlace && size >= 4 ? { key: 'third', stage: '3rd place', left: null, right: null, games: [] } : null,
+  };
+}
+const allTies = po => [...po.rounds.flat(), ...(po.third ? [po.third] : [])];
+const finalTie = po => po.rounds[po.rounds.length - 1][0];
+const findTie = key => tournament.playoffs && allTies(tournament.playoffs).find(t => t.key === key);
+// Order of play: round by round, the 3rd place match right before the final.
+const playOrder = po => [...po.rounds.slice(0, -1).flat(), ...(po.third ? [po.third] : []), finalTie(po)];
+
 function buildMatch(left, right, extra) {
   const L = tPlayer(left), R = tPlayer(right);
-  // Same main character: home plays the main, away plays the sub.
-  const clash = L.character === R.character;
+  const clash = L.character === R.character; // home plays the main, away the sub
   return { left, right, l: null, r: null, lc: L.character, rc: clash ? R.spare : R.character, rSub: clash, ...extra };
 }
-const emptyFinal = () => ({ stage: 'Final', ko: true, left: null, right: null, l: null, r: null });
-const playoffSize = () => (tournament.players.length >= 4 ? 4 : 2);
-
-function buildPlayoffs() {
-  const seeds = standings().map(s => s.name).slice(0, playoffSize());
-  if (seeds.length === 4) {
-    return {
-      seeds,
-      sf1: buildMatch(seeds[0], seeds[3], { stage: 'Semifinal 1', ko: true }),
-      sf2: buildMatch(seeds[1], seeds[2], { stage: 'Semifinal 2', ko: true }),
-      final: emptyFinal(),
-    };
+function tieWins(tie) {
+  let a = 0, b = 0;
+  for (const g of tie.games) if (played(g)) { if (winnerOf(g) === tie.left) a++; else b++; }
+  return [a, b];
+}
+function tieWinner(tie, bestOf) {
+  if (!tie || !tie.left) return null;
+  const need = Math.ceil(bestOf / 2);
+  const [a, b] = tieWins(tie);
+  return a >= need ? tie.left : b >= need ? tie.right : null;
+}
+function tieLoser(tie, bestOf) {
+  const w = tieWinner(tie, bestOf);
+  return w ? (w === tie.left ? tie.right : tie.left) : null;
+}
+function setTie(po, tie, a, b) {
+  if (!a || !b) {
+    if (tie.left || tie.games.length) { tie.left = tie.right = null; tie.games = []; }
+    return;
   }
-  return { seeds, sf1: null, sf2: null, final: buildMatch(seeds[0], seeds[1], { stage: 'Final', ko: true }) };
+  const [home, away] = po.seeds.indexOf(a) < po.seeds.indexOf(b) ? [a, b] : [b, a];
+  if (tie.left !== home || tie.right !== away) { tie.left = home; tie.right = away; tie.games = []; }
+}
+// Add the next game of a duel when it is needed; sides switch every game.
+function fillGames(po, tie) {
+  if (!tie.left) return;
+  if (tieWinner(tie, po.bestOf)) { tie.games = tie.games.filter(played); return; }
+  if (tie.games.every(played) && tie.games.length < po.bestOf) {
+    const g = tie.games.length;
+    const [home, away] = g % 2 === 0 ? [tie.left, tie.right] : [tie.right, tie.left];
+    tie.games.push(buildMatch(home, away, { ko: true, stage: tie.stage, tie: tie.key, game: g }));
+  }
 }
 
-// Keep the tree in step with the league. Once a knockout result exists, the seeds stay fixed.
+// Keep the knockout in step with the league and the rules.
+// Once a knockout game has a result, its seeds and rules stay fixed.
 function syncPlayoffs() {
-  const po = tournament.playoffs;
-  const started = po && PO_KEYS.some(k => po[k] && played(po[k]));
-  if (!started) tournament.playoffs = leagueDone() ? buildPlayoffs() : null;
-  const p = tournament.playoffs;
-  if (!p || !p.sf1 || played(p.final)) return;
-  if (played(p.sf1) && played(p.sf2)) {
-    const w1 = winnerOf(p.sf1), w2 = winnerOf(p.sf2);
-    const [home, away] = p.seeds.indexOf(w1) < p.seeds.indexOf(w2) ? [w1, w2] : [w2, w1];
-    if (p.final.left !== home || p.final.right !== away) p.final = buildMatch(home, away, { stage: 'Final', ko: true });
-  } else if (p.final.left) {
-    p.final = emptyFinal();
+  let po = tournament.playoffs;
+  const started = po && allTies(po).some(t => t.games.some(played));
+  if (!started) {
+    const size = koSizeFor(tournament.players.length);
+    po = tournament.playoffs = size && leagueDone() ? createPlayoffs(size) : null;
   }
+  if (!po) return;
+  po.rounds.forEach((round, r) => round.forEach((tie, t) => {
+    if (r > 0) {
+      const prev = po.rounds[r - 1];
+      setTie(po, tie, tieWinner(prev[2 * t], po.bestOf), tieWinner(prev[2 * t + 1], po.bestOf));
+    }
+    fillGames(po, tie);
+  }));
+  if (po.third) {
+    const semis = po.rounds[po.rounds.length - 2];
+    setTie(po, po.third, tieLoser(semis[0], po.bestOf), tieLoser(semis[1], po.bestOf));
+    fillGames(po, po.third);
+  }
+}
+const knockoutStarted = () => !!(tournament && tournament.playoffs && allTies(tournament.playoffs).some(t => t.games.some(played)));
+
+/* ---------- match keys: "L12" = league match 12, "K:r1t0:2" = knockout duel r1t0, game 3 ---------- */
+const gameKey = (tie, g) => `K:${tie.key}:${g}`;
+function getMatch(key) {
+  if (!key) return null;
+  if (key[0] === 'L') return tournament.matches[Number(key.slice(1))] || null;
+  const [, tieKey, g] = key.split(':');
+  const tie = findTie(tieKey);
+  return (tie && tie.games[Number(g)]) || null;
+}
+function nextKey() {
+  const i = tournament.matches.findIndex(m => !played(m));
+  if (i !== -1) return 'L' + i;
+  const po = tournament.playoffs;
+  if (!po) return null;
+  for (const tie of playOrder(po)) {
+    const g = tie.games.findIndex(m => !played(m));
+    if (tie.left && g !== -1) return gameKey(tie, g);
+  }
+  return null;
+}
+function lastKey() {
+  const po = tournament.playoffs;
+  const fin = po && finalTie(po);
+  if (fin && fin.games.length) return gameKey(fin, fin.games.length - 1);
+  return 'L' + (tournament.matches.length - 1);
+}
+function currentKey() {
+  if (selected && getMatch(selected)) return selected;
+  return nextKey() || lastKey();
+}
+
+// Titles for the duel box and the intro.
+function matchLabel(m) {
+  if (m.ko) {
+    const po = tournament.playoffs;
+    const tie = findTie(m.tie);
+    if (po && po.bestOf > 1 && tie) {
+      const [a, b] = tieWins(tie);
+      return { title: `${m.stage}, game ${m.game + 1}`, subtitle: `Best of ${po.bestOf}: ${tie.left} ${a}, ${tie.right} ${b}` };
+    }
+    return { title: m.stage, subtitle: 'Knockout, needs a winner' };
+  }
+  const total = tournament.rests.length;
+  return {
+    title: `Round ${m.round} of ${total}`,
+    subtitle: tournament.legs === 2 ? (m.round <= total / 2 ? 'First leg' : 'Second leg, sides switched') : 'League',
+  };
+}
+
+function championName() {
+  if (!tournament) return null;
+  const po = tournament.playoffs;
+  if (po) return tieWinner(finalTie(po), po.bestOf);
+  if (leagueDone() && !koSizeFor(tournament.players.length)) return standings()[0].name;
+  return null;
 }
 
 /* =========================================================
@@ -652,8 +799,6 @@ function miniHTML(character, extra = '') {
 function renderSpotlight({ swap = false } = {}) {
   const key = currentKey();
   const m = getMatch(key);
-  const total = tournament.rests.length;
-  const half = total / 2;
   draft = { l: played(m) ? m.l : 0, r: played(m) ? m.r : 0 };
   $('spHint').textContent = '';
 
@@ -673,10 +818,8 @@ function renderSpotlight({ swap = false } = {}) {
   fill('spAway', m.right, m.rc, m.rSub ? 'Away, plays the sub' : 'Away', m.rSub);
 
   const status = played(m) ? (!nextKey() && !selected ? 'Last match' : 'Edit result') : 'Up next';
-  const where = m.ko
-    ? `${m.stage}<br>Knockout, needs a winner`
-    : `Round ${m.round} of ${total}<br>${m.round <= half ? 'First leg' : 'Second leg, sides switched'}`;
-  $('spRound').innerHTML = `<b>${status}</b>${where}`;
+  const { title, subtitle } = matchLabel(m);
+  $('spRound').innerHTML = `<b>${status}</b>${escapeHTML(title)}<br>${escapeHTML(subtitle)}`;
   $('saveBtn').textContent = played(m) ? 'Update result' : 'Save result';
   $('clearBtn').hidden = !played(m);
   document.querySelector('[data-out="l"]').textContent = draft.l;
@@ -703,8 +846,7 @@ function step(side, d) {
 }
 
 function saveResult() {
-  const key = currentKey();
-  const m = getMatch(key);
+  const m = getMatch(currentKey());
   if (m.ko && draft.l === draft.r) {
     const hint = $('spHint');
     hint.textContent = 'A knockout match needs a winner. Play on until someone scores.';
@@ -714,7 +856,7 @@ function saveResult() {
     return;
   }
   const leagueWasDone = leagueDone();
-  const finalWasPlayed = !!(tournament.playoffs && played(tournament.playoffs.final));
+  const champBefore = championName();
   m.l = draft.l;
   m.r = draft.r;
   syncPlayoffs();
@@ -745,10 +887,9 @@ function saveResult() {
   setTimeout(() => renderSpotlight({ swap: true }), reducedMotion ? 0 : 380);
 
   if (!leagueWasDone && leagueDone() && tournament.playoffs) {
-    showToast(`League done. ${playoffSize() === 4 ? 'The top 4 play the knockout' : 'The top 2 play the final'}!`);
+    showToast(`League done. The top ${tournament.playoffs.size} play the knockout!`);
   }
-  const fin = tournament.playoffs && tournament.playoffs.final;
-  if (!finalWasPlayed && fin && played(fin)) setTimeout(showChampion, 1100);
+  if (!champBefore && championName()) setTimeout(showChampion, 1100);
 }
 
 function clearResult() {
@@ -765,8 +906,7 @@ function clearResult() {
 }
 
 function selectMatch(key) {
-  const m = getMatch(key);
-  if (!m || !m.left) return;
+  if (!getMatch(key)) return;
   selected = key;
   renderSpotlight({ swap: true });
   renderFixtures(false);
@@ -778,73 +918,102 @@ const CROWN = '<svg class="crown" viewBox="0 0 24 24" fill="currentColor" aria-l
 const TROPHY = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 3h10v2h3v3a4 4 0 0 1-4 4h-.3A5 5 0 0 1 13 14.9V17h3v2H8v-2h3v-2.1A5 5 0 0 1 8.3 12H8a4 4 0 0 1-4-4V5h3V3zm0 4H6v1a2 2 0 0 0 1 1.7V7zm10 0v2.7A2 2 0 0 0 18 8V7h-1zM6 20h12v2H6z"/></svg>';
 
 function renderBracket(celebrate = false) {
-  const box = $('bracket');
+  const panel = $('bracketPanel');
   const po = tournament.playoffs;
-  const four = playoffSize() === 4;
-  const anyPlayed = tournament.matches.some(played);
-  const order = standings().map(s => s.name);
-  const seedOf = name => (po ? po.seeds : order).indexOf(name) + 1;
+  const size = po ? po.size : koSizeFor(tournament.players.length);
+  panel.hidden = !size;
+  if (!size) return;
 
-  // While the league runs, show the tree as it would look right now.
-  let sf1, sf2, final;
-  if (po) ({ sf1, sf2, final } = po);
-  else if (four) {
-    const s = anyPlayed ? order : [null, null, null, null];
-    sf1 = { stage: 'Semifinal 1', left: s[0], right: s[3] };
-    sf2 = { stage: 'Semifinal 2', left: s[1], right: s[2] };
-    final = { stage: 'Final', left: null, right: null };
-  } else {
-    final = { stage: 'Final', left: anyPlayed ? order[0] : null, right: anyPlayed ? order[1] : null };
-  }
+  // Before the knockout starts, show the tree as it would look right now.
+  const anyPlayed = tournament.matches.some(played);
+  const seeds = po ? po.seeds : (anyPlayed ? standings().slice(0, size).map(s => s.name) : []);
+  const rounds = po ? po.rounds : skeleton(size, seeds);
+  const third = po ? po.third : (settings.thirdPlace && size >= 4 ? { key: 'third', stage: '3rd place', left: null, right: null, games: [] } : null);
+  const bestOf = po ? po.bestOf : settings.koBestOf;
+  const next = nextKey();
 
   $('bkNote').textContent = po
-    ? 'Knockout: one match, the winner goes through.'
-    : `The top ${four ? 4 : 2} of the table go to the knockout${anyPlayed ? '. This is the tree if the league ended now.' : '.'}`;
+    ? (bestOf > 1 ? `Best of ${bestOf}: the first to ${Math.ceil(bestOf / 2)} wins goes through.` : 'One match, the winner goes through.')
+    : `The top ${size} of the table go through${anyPlayed ? '. This is the tree if the league ended now.' : '.'}`;
 
-  const placeholder = { 0: 'Winner semifinal 1', 1: 'Winner semifinal 2' };
-  const slot = (m, side, idx, fallback) => {
-    const name = side === 'l' ? m.left : m.right;
-    const ch = name ? (m.lc !== undefined ? (side === 'l' ? m.lc : m.rc) : tPlayer(name).character) : null;
-    const done = played(m);
-    const score = done ? (side === 'l' ? m.l : m.r) : '';
-    const won = done && winnerOf(m) === name;
-    const seed = name ? seedOf(name) : '';
-    const label = name || fallback || `${idx}${['st', 'nd', 'rd', 'th'][Math.min(idx, 4) - 1]} place`;
-    return `<span class="bk-slot${won ? ' won' : ''}${done && !won ? ' out' : ''}${name ? '' : ' empty'}">
-      <span class="bk-seed">${seed || ''}</span>${name ? miniHTML(ch, side === 'r' && m.rSub ? 'sub' : '') : '<span class="mini ghost"></span>'}
-      <span class="bk-name">${escapeHTML(label)}</span><span class="bk-score">${score}</span>
+  const order = bracketOrder(size);
+  const slot = (tie, side, fallback) => {
+    const name = side === 'l' ? tie.left : tie.right;
+    const winner = po ? tieWinner(tie, bestOf) : null;
+    const first = tie.games[0];
+    let ch = name ? tPlayer(name).character : null;
+    let sub = false;
+    if (name && first) {
+      ch = first.left === name ? first.lc : first.rc;
+      sub = first.right === name && first.rSub;
+    }
+    let score = '';
+    if (po && tie.games.some(played)) {
+      if (bestOf > 1) score = tieWins(tie)[side === 'l' ? 0 : 1];
+      else score = first.left === name ? first.l : first.r;
+    }
+    const seed = name ? seeds.indexOf(name) + 1 : '';
+    const cls = ['bk-slot', winner === name && name && 'won', winner && winner !== name && 'out', !name && 'empty'].filter(Boolean).join(' ');
+    return `<span class="${cls}">
+      <span class="bk-seed">${seed || ''}</span>${name ? miniHTML(ch, sub ? 'sub' : '') : '<span class="mini ghost"></span>'}
+      <span class="bk-name">${escapeHTML(name || fallback)}</span><span class="bk-score">${score}</span>
     </span>`;
   };
-  const matchBox = (key, m, seeds, fallbacks = []) => {
-    const done = po && played(m);
-    const live = po && nextKey() === key;
-    const cls = ['bk-match', `bk-${key}`, !po && 'projected', done && 'done', live && 'live', selected === key && 'selected'].filter(Boolean).join(' ');
-    return `<button type="button" class="${cls}" data-key="${key}" ${po && m.left ? '' : 'disabled'}>
-      <span class="bk-stage">${m.stage}${live ? '<i class="live-dot"></i>' : ''}</span>
-      ${slot(m, 'l', seeds[0], fallbacks[0])}${slot(m, 'r', seeds[1], fallbacks[1])}
+  const tieBox = (tie, fallbacks) => {
+    const decided = po && tieWinner(tie, bestOf);
+    const live = po && next && next.startsWith(`K:${tie.key}:`);
+    const isSel = selected && selected.startsWith(`K:${tie.key}:`);
+    const clickable = po && tie.games.length;
+    const cls = ['bk-match', !po && 'projected', decided && 'decided', live && 'live', isSel && 'selected'].filter(Boolean).join(' ');
+    return `<button type="button" class="${cls}" data-tie="${tie.key}" ${clickable ? '' : 'disabled'}>
+      <span class="bk-stage">${tie.stage}${live ? '<i class="live-dot"></i>' : ''}</span>
+      ${slot(tie, 'l', fallbacks[0])}${slot(tie, 'r', fallbacks[1])}
     </button>`;
   };
+  const fallbacksFor = (r, t) => (r === 0
+    ? [`${ORDINAL(order[2 * t])} place`, `${ORDINAL(order[2 * t + 1])} place`]
+    : [`Winner ${SHORT(rounds[r - 1][2 * t].stage)}`, `Winner ${SHORT(rounds[r - 1][2 * t + 1].stage)}`]);
 
-  const champ = po && played(po.final) ? winnerOf(po.final) : null;
-  const champBox = `<div class="bk-champ${champ ? ' crowned' : ''}">
+  // Each pair of duels feeds one duel in the next column; the wires light up gold.
+  const lit = on => (on ? ' lit' : '');
+  const cols = rounds.map((round, r) => {
+    const last = r === rounds.length - 1;
+    const pairs = [];
+    for (let t = 0; t < round.length; t += 2) {
+      const ties = round.slice(t, t + 2);
+      const won = ties.map(x => !!(po && tieWinner(x, bestOf)));
+      const wires = last
+        ? `<i class="wire stub${lit(won[0])}"></i>`
+        : `<i class="wire top${lit(won[0])}"></i><i class="wire bottom${lit(won[1])}"></i><i class="wire out${lit(won[0] && won[1])}"></i>`;
+      pairs.push(`<div class="bk-pair">${ties.map((tie, k) => tieBox(tie, fallbacksFor(r, t + k))).join('')}${wires}</div>`);
+    }
+    return `<div class="bk-col">${pairs.join('')}</div>`;
+  });
+
+  const champ = po ? tieWinner(finalTie(po), bestOf) : null;
+  const champBox = `<div class="bk-col bk-col-champ"><div class="bk-champ${champ ? ' crowned' : ''}">
       <span class="bk-trophy">${TROPHY}</span>
       <span class="bk-champ-label">Champion</span>
       <span class="bk-champ-name">${champ ? escapeHTML(champ) : '?'}</span>
-    </div>`;
+    </div></div>`;
 
-  const lit1 = po && sf1 && played(sf1), lit2 = po && sf2 && played(sf2), litF = !!champ;
-  box.className = `bracket ${four ? 'four' : 'two'}`;
-  box.innerHTML = four
-    ? `${matchBox('sf1', sf1, [1, 4])}${matchBox('sf2', sf2, [2, 3])}
-       <div class="bk-join" aria-hidden="true"><i class="arm top${lit1 ? ' lit' : ''}"></i><i class="arm bottom${lit2 ? ' lit' : ''}"></i><i class="out${lit1 && lit2 ? ' lit' : ''}"></i></div>
-       ${matchBox('final', final, [0, 0], [placeholder[0], placeholder[1]])}
-       <div class="bk-stub${litF ? ' lit' : ''}" aria-hidden="true"></div>${champBox}`
-    : `${matchBox('final', final, [1, 2])}<div class="bk-stub${litF ? ' lit' : ''}" aria-hidden="true"></div>${champBox}`;
+  const box = $('bracket');
+  box.style.setProperty('--rounds', rounds.length);
+  box.innerHTML = `<div class="bk-cols">${cols.join('')}${champBox}`
+    + (third ? `<div class="bk-extra">${tieBox(third, semisFallback(rounds))}</div>` : '') + '</div>';
 
-  box.querySelectorAll('.bk-match:not([disabled])').forEach(b => { b.onclick = () => selectMatch(b.dataset.key); });
-  if (celebrate && !reducedMotion) {
-    box.querySelectorAll('.lit').forEach(el => { el.classList.add('flow'); });
-  }
+  box.querySelectorAll('.bk-match:not([disabled])').forEach(b => {
+    b.onclick = () => {
+      const tie = findTie(b.dataset.tie);
+      const g = tie.games.findIndex(m => !played(m));
+      selectMatch(gameKey(tie, g === -1 ? tie.games.length - 1 : g));
+    };
+  });
+  if (celebrate && !reducedMotion) box.querySelectorAll('.wire.lit').forEach(el => el.classList.add('flow'));
+}
+function semisFallback(rounds) {
+  const semis = rounds[rounds.length - 2] || [];
+  return semis.map(s => `Loser ${SHORT(s.stage)}`);
 }
 
 function escapeHTML(s) {
@@ -860,7 +1029,7 @@ function renderTable(animate) {
   }
   const rows = standings();
   const anyPlayed = tournament.matches.some(played);
-  const qualify = playoffSize();
+  const qualify = tournament.playoffs ? tournament.playoffs.size : koSizeFor(tournament.players.length);
   box.innerHTML = `
     <div class="st-row st-headrow">
       <span>#</span><span></span><span class="st-name">Player</span><span class="form">Form</span>
@@ -871,8 +1040,9 @@ function renderTable(animate) {
     const p = tPlayer(s.name);
     const diff = s.gf - s.ga;
     const form = s.form.slice(-5);
+    const cut = qualify && qualify < rows.length && i === qualify - 1;
     const row = html`
-      <div class="st-row${i === 0 && anyPlayed ? ' leader' : ''}${i < qualify ? ' qualify' : ''}${i === qualify - 1 ? ' cutline' : ''}">
+      <div class="st-row${i === 0 && anyPlayed ? ' leader' : ''}${i < qualify ? ' qualify' : ''}${cut ? ' cutline' : ''}">
         <span class="st-pos">${i + 1}</span>
         ${miniHTML(p.character)}
         <span class="st-name">${i === 0 && anyPlayed ? CROWN : ''}<span class="nm"></span></span>
@@ -927,8 +1097,8 @@ function renderFixtures(scrollToNext) {
       round = m.round;
       roundEl = html`<div class="fx-round"><h4>Round ${round}<span></span></h4></div>`;
       const rest = tournament.rests[round - 1];
-      roundEl.querySelector('h4 span').textContent =
-        (round <= half ? 'First leg' : 'Second leg') + (rest ? `, ${rest} rests` : '');
+      const leg = tournament.legs === 2 ? (round <= half ? 'First leg' : 'Second leg') : '';
+      roundEl.querySelector('h4 span').textContent = [leg, rest && `${rest} rests`].filter(Boolean).join(', ');
       box.appendChild(roundEl);
     }
     const done = played(m);
@@ -953,40 +1123,49 @@ function renderFixtures(scrollToNext) {
 
 function renderProgress() {
   const po = tournament.playoffs;
-  const koCount = playoffSize() === 4 ? 3 : 1;
-  const total = tournament.matches.length + koCount;
-  const done = tournament.matches.filter(played).length + (po ? PO_KEYS.filter(k => po[k] && played(po[k])).length : 0);
-  const pct = Math.round(done / total * 100);
-  const finished = !!(po && played(po.final));
+  const size = po ? po.size : koSizeFor(tournament.players.length);
+  const hasThird = po ? !!po.third : settings.thirdPlace && size >= 4;
+  const tiesTotal = size ? size - 1 + (hasThird ? 1 : 0) : 0;
+  const tiesDone = po ? allTies(po).filter(t => tieWinner(t, po.bestOf)).length : 0;
+  const leaguePlayed = tournament.matches.filter(played).length;
+  const total = tournament.matches.length + tiesTotal;
+  const pct = Math.round((leaguePlayed + tiesDone) / total * 100);
+  const finished = !!championName();
   $('progressText').textContent = finished ? 'Tournament finished'
     : leagueDone() ? 'League done, knockout running'
-    : `${tournament.matches.filter(played).length} of ${tournament.matches.length} league matches played`;
+    : `${leaguePlayed} of ${tournament.matches.length} league matches played`;
   $('progressPct').textContent = `${pct}%`;
   $('progressBar').style.width = `${pct}%`;
   $('champOpen').hidden = !finished;
 }
 
 /* =========================================================
-   Champion (winner of the final)
+   Champion
    ========================================================= */
 let celebrateTimer = null;
-function championName() {
-  const po = tournament && tournament.playoffs;
-  return po && played(po.final) ? winnerOf(po.final) : null;
-}
 function showChampion() {
   const name = championName();
   if (!name) return;
   const p = tPlayer(name);
-  const f = tournament.playoffs.final;
-  const other = f.left === name ? f.right : f.left;
-  const score = f.left === name ? `${f.l}:${f.r}` : `${f.r}:${f.l}`;
   const row = standings().find(s => s.name === name);
+  const po = tournament.playoffs;
+  let line;
+  if (po) {
+    const fin = finalTie(po);
+    const other = fin.left === name ? fin.right : fin.left;
+    const [a, b] = tieWins(fin);
+    const g = fin.games[0];
+    const score = po.bestOf > 1
+      ? `${Math.max(a, b)} games to ${Math.min(a, b)}`
+      : (g.left === name ? `${g.l}:${g.r}` : `${g.r}:${g.l}`);
+    line = `${name} won the final ${score} against ${other}. League: ${row.pts} points, ${row.w} ${row.w === 1 ? 'win' : 'wins'}.`;
+  } else {
+    line = `${name} won the league: ${row.pts} points, ${row.w} ${row.w === 1 ? 'win' : 'wins'}.`;
+  }
   const holder = $('champCard');
   holder.innerHTML = '';
   holder.appendChild(makeCard(p, { removable: false }));
-  $('champStats').textContent =
-    `${name} won the final ${score} against ${other}. League: ${row.pts} points, ${row.w} ${row.w === 1 ? 'win' : 'wins'}.`;
+  $('champStats').textContent = line;
   $('champion').hidden = false;
   $('champClose').focus();
   celebrate(p.character);
@@ -1005,8 +1184,105 @@ function celebrate(character) {
 function hideChampion() {
   clearInterval(celebrateTimer);
   $('champion').hidden = true;
-  $('bracket').scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'center' });
+  const target = $('bracketPanel').hidden ? $('standings') : $('bracket');
+  target.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'center' });
 }
+
+/* =========================================================
+   Rules dialog
+   ========================================================= */
+function describePlan(n) {
+  if (n < 2) return 'Pick at least 2 players to see the plan.';
+  const league = n * (n - 1) / 2 * settings.legs;
+  const size = koSizeFor(n);
+  let s = `${n} players: ${league} league matches`;
+  if (!size) return `${s}. The leader of the table wins.`;
+  const stages = [];
+  for (let c = size / 2; c >= 1; c /= 2) stages.push(c === 1 ? 'a final' : `${STAGE(c).toLowerCase()}s`);
+  s += `, then the top ${size} play ${stages.length > 1 ? `${stages.slice(0, -1).join(', ')} and ${stages[stages.length - 1]}` : stages[0]}`;
+  if (settings.koBestOf > 1) s += `, each best of ${settings.koBestOf}`;
+  if (settings.thirdPlace && size >= 4) s += ', plus a match for 3rd place';
+  if (size < settings.koSize) s += `. Only ${size} go through, because there are ${n} players`;
+  return `${s}.`;
+}
+
+function renderRules() {
+  const n = players.length;
+  const box = $('rules');
+  box.querySelectorAll('.seg').forEach(seg => {
+    const key = seg.dataset.key;
+    seg.querySelectorAll('button').forEach(b => {
+      const v = JSON.parse(b.dataset.v);
+      b.setAttribute('aria-pressed', String(settings[key] === v));
+      if (key === 'koSize') b.disabled = n >= 2 && v > n;
+      if (key === 'thirdPlace') b.disabled = n >= 2 && koSizeFor(n) < 4;
+    });
+  });
+  box.querySelectorAll('.num').forEach(num => { num.querySelector('output').textContent = settings[num.dataset.key]; });
+  box.querySelectorAll('.ko-only').forEach(row => row.classList.toggle('off', !settings.ko));
+  $('rulesPlan').textContent = describePlan(n);
+  const notes = [];
+  if (tournament && tournament.legs !== settings.legs) notes.push('Games per pair changes with the next draw.');
+  if (knockoutStarted()) notes.push('The knockout has started, so its rules change with the next draw.');
+  $('rulesNote').textContent = notes.join(' ');
+}
+
+function applyRules() {
+  saveSettings();
+  if (tournament) {
+    syncPlayoffs();
+    saveTournament();
+    renderLeague();
+  }
+  renderSquadInfo();
+  renderRules();
+}
+
+let rulesOpener = null;
+function openRules(opener) {
+  rulesOpener = opener;
+  renderRules();
+  $('rules').hidden = false;
+  document.body.classList.add('rules-open');
+  $('rules').querySelector('.seg button[aria-pressed="true"]').focus();
+}
+function closeRules() {
+  if ($('rules').hidden) return;
+  $('rules').hidden = true;
+  document.body.classList.remove('rules-open');
+  if (rulesOpener) rulesOpener.focus();
+}
+// Short summary on the buttons that open the rules.
+function renderRulesSummary() {
+  const size = koSizeFor(Math.max(players.length, 2)) || (settings.ko ? settings.koSize : 0);
+  const text = `League ${settings.legs === 2 ? 'twice' : 'once'}, ${size ? `top ${size} knockout` : 'no knockout'}`;
+  document.querySelectorAll('[data-rules-summary]').forEach(el => { el.textContent = text; });
+}
+
+$('rules').addEventListener('click', e => {
+  if (e.target === $('rules')) return closeRules();
+  const segBtn = e.target.closest('.seg button');
+  if (segBtn && !segBtn.disabled) {
+    settings[segBtn.closest('.seg').dataset.key] = JSON.parse(segBtn.dataset.v);
+    return applyRules();
+  }
+  const numBtn = e.target.closest('.num button');
+  if (numBtn) {
+    const num = numBtn.closest('.num');
+    const key = num.dataset.key;
+    settings[key] = Math.max(0, Math.min(10, settings[key] + Number(numBtn.dataset.d)));
+    applyRules();
+    const out = num.querySelector('output');
+    out.classList.remove('bump');
+    void out.offsetWidth;
+    out.classList.add('bump');
+    sound('tick', .25);
+  }
+});
+document.querySelectorAll('[data-open-rules]').forEach(b => { b.onclick = () => openRules(b); });
+$('rulesDone').onclick = closeRules;
+$('rulesClose').onclick = closeRules;
+$('rulesReset').onclick = () => { settings = { ...DEFAULT_SETTINGS }; applyRules(); };
 
 /* =========================================================
    Match intro: split-screen versus slam before each match
@@ -1164,9 +1440,7 @@ const intro = (() => {
     if (!m || !m.left) return;
     const my = ++token;
     const wait = ms => sleep(ms).then(() => { if (my !== token) throw CANCEL; });
-    const half2 = tournament.rests.length / 2;
-    const title = m.ko ? m.stage : `Round ${m.round}`;
-    const subtitle = m.ko ? 'Knockout' : (m.round <= half2 ? 'First leg' : 'Second leg, sides switched');
+    const { title, subtitle } = matchLabel(m);
 
     root.innerHTML = `
       <div class="vs-wrap">
@@ -1258,6 +1532,7 @@ $('champClose').onclick = hideChampion;
 $('champAgain').onclick = () => celebrate(tPlayer(championName()).character);
 document.addEventListener('keydown', e => {
   if (intro.isOpen() && ['Escape', 'Enter', ' '].includes(e.key)) { e.preventDefault(); intro.close(); return; }
+  if (e.key === 'Escape' && !$('rules').hidden) return closeRules();
   if (e.key === 'Escape' && !$('champion').hidden) hideChampion();
 });
 

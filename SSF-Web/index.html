@@ -42,6 +42,10 @@
       <div class="squad-head">
         <h2>Who plays tonight?</h2>
         <span class="squad-info" id="squadInfo"></span>
+        <button class="rules-btn" type="button" data-open-rules>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+          <span><b>Tournament rules</b><small data-rules-summary></small></span>
+        </button>
       </div>
       <div class="pills" id="pills"></div>
       <form class="guest" id="guestForm" autocomplete="off">
@@ -65,6 +69,10 @@
           <div class="bar"><i id="progressBar"></i></div>
           <button class="champ-open" id="champOpen" hidden>Show the champion</button>
         </div>
+        <button class="rules-btn" type="button" data-open-rules>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"/><circle cx="16" cy="6" r="2"/><circle cx="10" cy="12" r="2"/><circle cx="18" cy="18" r="2"/></svg>
+          <span><b>Rules</b><small data-rules-summary></small></span>
+        </button>
       </div>
 
       <div class="spotlight" id="spotlight">
@@ -104,7 +112,7 @@
         </div>
       </div>
 
-      <div class="panel bracket-panel">
+      <div class="panel bracket-panel" id="bracketPanel">
         <div class="bracket-head">
           <h3>Knockout</h3>
           <p class="bk-note" id="bkNote"></p>
@@ -139,6 +147,86 @@
       <div class="champ-actions">
         <button type="button" id="champClose">See the table</button>
         <button type="button" class="alt" id="champAgain">Celebrate again</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="rules" id="rules" hidden role="dialog" aria-modal="true" aria-labelledby="rulesTitle">
+    <div class="rules-box">
+      <div class="rules-top">
+        <h2 id="rulesTitle">Tournament rules</h2>
+        <button type="button" class="rules-x" id="rulesClose" aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg>
+        </button>
+      </div>
+
+      <div class="phases">
+        <section class="phase p1" aria-labelledby="ph1">
+          <header>
+            <span class="ph-num" aria-hidden="true">1</span>
+            <div><h3 id="ph1">League</h3><p>Everyone plays everyone. Points make the table.</p></div>
+          </header>
+          <div class="opt">
+            <span class="opt-label">Games per pair</span>
+            <div class="seg" data-key="legs">
+              <button type="button" data-v="1">Once</button>
+              <button type="button" data-v="2">Twice, sides switch</button>
+            </div>
+          </div>
+          <div class="opt">
+            <span class="opt-label">Points</span>
+            <div class="nums">
+              <div class="num" data-key="win"><span>Win</span><button type="button" data-d="-1" aria-label="Fewer points for a win">−</button><output>3</output><button type="button" data-d="1" aria-label="More points for a win">+</button></div>
+              <div class="num" data-key="draw"><span>Draw</span><button type="button" data-d="-1" aria-label="Fewer points for a draw">−</button><output>1</output><button type="button" data-d="1" aria-label="More points for a draw">+</button></div>
+              <div class="num" data-key="loss"><span>Loss</span><button type="button" data-d="-1" aria-label="Fewer points for a loss">−</button><output>0</output><button type="button" data-d="1" aria-label="More points for a loss">+</button></div>
+            </div>
+          </div>
+        </section>
+
+        <div class="phase-link" aria-hidden="true"><i></i></div>
+
+        <section class="phase p2" aria-labelledby="ph2">
+          <header>
+            <span class="ph-num" aria-hidden="true">2</span>
+            <div><h3 id="ph2">Knockout</h3><p>The best of the table play duels. The loser is out.</p></div>
+          </header>
+          <div class="opt">
+            <span class="opt-label">Play a knockout</span>
+            <div class="seg" data-key="ko">
+              <button type="button" data-v="true">Yes</button>
+              <button type="button" data-v="false">No, the table decides</button>
+            </div>
+          </div>
+          <div class="opt ko-only">
+            <span class="opt-label">Who goes through</span>
+            <div class="seg" data-key="koSize">
+              <button type="button" data-v="2">Top 2</button>
+              <button type="button" data-v="4">Top 4</button>
+              <button type="button" data-v="8">Top 8</button>
+            </div>
+          </div>
+          <div class="opt ko-only">
+            <span class="opt-label">Each duel</span>
+            <div class="seg" data-key="koBestOf">
+              <button type="button" data-v="1">One match</button>
+              <button type="button" data-v="3">Best of 3</button>
+            </div>
+          </div>
+          <div class="opt ko-only">
+            <span class="opt-label">Match for 3rd place</span>
+            <div class="seg" data-key="thirdPlace">
+              <button type="button" data-v="false">No</button>
+              <button type="button" data-v="true">Yes</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <p class="rules-plan" id="rulesPlan" aria-live="polite"></p>
+      <p class="rules-note" id="rulesNote"></p>
+      <div class="rules-actions">
+        <button type="button" class="ghost" id="rulesReset">Reset to defaults</button>
+        <button type="button" class="rules-done" id="rulesDone">Done</button>
       </div>
     </div>
   </div>

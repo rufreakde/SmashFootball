@@ -1,0 +1,13 @@
+Smash Football 2.0
+
+How to start
+1. Copy this whole folder to your computer (or start it from the USB stick).
+2. Double-click index.html.
+3. It opens in your web browser. No internet is needed.
+
+Your players and the league are saved in this browser on this computer.
+
+So startest du es
+1. Kopiere den ganzen Ordner auf deinen Computer (oder starte direkt vom USB-Stick).
+2. Doppelklick auf index.html.
+3. Es öffnet sich im Browser. Internet ist nicht nötig.

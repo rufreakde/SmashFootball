@@ -62,3 +62,6 @@ typings/
 
 # Browser test output
 .playwright-mcp/
+
+# Release zips (made by build-release.sh, shared by USB stick)
+Build_Release/*.zip

@@ -1416,6 +1416,19 @@ body.drawing .remove { display: none; }
 .gg-pick { display: flex; flex-direction: column; align-items: stretch; gap: 8px; width: 100%; }
 .gg-title { font-size: 17px; line-height: 1.15; color: #ffe9b0; }
 .gg-pick.nudge { animation: pop .45s var(--ease-spring); }
+.stepper button:disabled { opacity: .25; cursor: not-allowed; transform: none; }
+.gg-back, .vs-back {
+  align-self: center;
+  border: 0;
+  background: none;
+  color: rgba(255, 255, 255, .75);
+  font: inherit;
+  font-size: 15px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 6px 10px;
+}
+.gg-back:hover, .vs-back:hover { color: #fff; }
 .gg-btn {
   display: flex;
   align-items: center;
@@ -1861,6 +1874,10 @@ body.intro-open { overflow: hidden; }
 .vs-ask.nudge { animation: pop .45s var(--ease-spring); }
 .vs-wrap[data-phase="ask"] .vs-ask { display: block; }
 .vs-wrap[data-phase="ask"] .vs-save { display: none; }
+/* while asking for the golden goal the score is locked */
+.vs-wrap[data-phase="ask"] .vs-step { display: none; }
+.vs-back { display: none; margin-top: 6px; font-size: 18px; }
+.vs-wrap[data-phase="ask"] .vs-back { display: block; }
 
 .vs-close {
   position: absolute;

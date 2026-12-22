@@ -875,6 +875,7 @@ function updateSaveArea(m) {
   const pick = ggAsk;
   $('ggPick').hidden = !pick;
   $('saveBtn').hidden = pick;
+  document.querySelectorAll('.stepper button').forEach(b => { b.disabled = pick; });
   $('ggToggle').hidden = !noDraws(m) || level;
   $('ggCheck').checked = !!draft.gg;
 }
@@ -1535,6 +1536,7 @@ const matchScreen = (() => {
   function setPhase(p) {
     phase = p;
     wrap.dataset.phase = p;
+    wrap.querySelectorAll('.vs-step button').forEach(b => { b.disabled = p !== 'play'; });
   }
   // Level score with no draws: the big button leads to the golden goal.
   function updateBar() {
@@ -1564,6 +1566,7 @@ const matchScreen = (() => {
         <div class="vs-bar">
           <button type="button" class="vs-save"></button>
           <span class="vs-ask">Who scored the golden goal? Tap <b>Golden goal</b> under that player.</span>
+          <button type="button" class="vs-back">Change score</button>
         </div>
         <div class="vs-gg" aria-hidden="true"><span>Golden goal!</span></div>
         <div class="vs-flash"></div>
@@ -1612,7 +1615,7 @@ const matchScreen = (() => {
   }
 
   function step(side, d) {
-    if (phase !== 'play' && phase !== 'ask') return;
+    if (phase !== 'play') return;
     score[side] = Math.max(0, Math.min(99, score[side] + d));
     score.gg = false;
     const out = wrap.querySelector(`[data-score="${side}"]`);
@@ -1621,8 +1624,13 @@ const matchScreen = (() => {
     void out.offsetWidth;
     out.classList.add('bump');
     sound('tick', .25);
-    if (phase === 'ask' && score.l !== score.r) setPhase('play');
     updateBar();
+  }
+  // Leave the golden goal question and fix the score.
+  function back() {
+    if (phase !== 'ask') return;
+    setPhase('play');
+    wrap.querySelector('.vs-save').focus({ preventScroll: true });
   }
 
   function save() {
@@ -1728,13 +1736,19 @@ const matchScreen = (() => {
     if (!b) return;
     if (b.classList.contains('vs-close')) return close();
     if (b.classList.contains('vs-save')) return save();
+    if (b.classList.contains('vs-back')) return back();
     if (b.dataset.gg) return goldenGoal(b.dataset.gg);
     if (b.dataset.side) return step(b.dataset.side, Number(b.dataset.d));
   });
 
   // Enter: skip the intro or save. Escape: back to the overview.
   function key_(e) {
-    if (e.key === 'Escape') { e.preventDefault(); close(); return; }
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (phase === 'ask') back();
+      else close();
+      return;
+    }
     if (e.key === 'Enter' && !(e.target instanceof HTMLButtonElement)) {
       e.preventDefault();
       if (phase === 'intro') skip();
@@ -1981,6 +1995,11 @@ document.querySelectorAll('.stepper button').forEach(b =>
 $('startBtn').onclick = matchScreen.open;
 document.querySelectorAll('#ggPick [data-gg]').forEach(b => { b.onclick = () => goldenGoal(b.dataset.gg); });
 $('ggCheck').onchange = () => { draft.gg = $('ggCheck').checked; };
+$('ggBack').onclick = () => {
+  ggAsk = false;
+  updateSaveArea(getMatch(currentKey()));
+  $('saveBtn').focus({ preventScroll: true });
+};
 $('saveBtn').onclick = () => saveResult();
 $('clearBtn').onclick = clearResult;
 $('toastBtn').onclick = () => { hideToast(); $('league').scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth' }); };
